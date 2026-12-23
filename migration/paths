@@ -1,0 +1,17 @@
+platform/ontology/rust/
+services/intake-kotlin/interop/gol_probe.rs
+services/intake/interop/gol_probe.rs
+docs/src/architecture/gol.md
+docs/src/architecture/gol-validation.md
+docs/src/architecture/gol_archive.md
+docs/src/architecture/gol_export.md
+docs/src/architecture/gol_grammar.md
+docs/src/architecture/gol_ifc.md
+docs/src/architecture/gol_ifc_validation.md
+docs/src/architecture/gol_remote.md
+docs/src/architecture/gol_security.md
+docs/src/architecture/gol_semantics.md
+platform/ontology/rust/==>rust/
+services/intake-kotlin/interop/gol_probe.rs==>rust/examples/gol_probe.rs
+services/intake/interop/gol_probe.rs==>rust/examples/gol_probe.rs
+docs/src/architecture/==>docs/
