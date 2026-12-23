@@ -1,0 +1,102 @@
+name: Verify
+on: [push, pull_request]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          rustup toolchain install nightly-2026-08-21 --profile minimal --component rustfmt
+          cargo +nightly-2026-08-21 fmt --all -- --check
+          cargo +nightly-2026-08-21 fmt --manifest-path fuzz/Cargo.toml -- --check
+          bash tools/check.sh
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --all-features --no-deps
+          cargo test --locked --workspace --all-features
+          cargo test --locked --workspace --all-features -- --ignored
+  features:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        features: ["", parser, authorization, archive, "remote,export", default]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: cargo test --locked -p galadril-ontology --no-default-features --features "$FEATURES"
+        env:
+          FEATURES: ${{ matrix.features }}
+  verus:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          rustup toolchain install 1.98.1 --profile minimal --component rustc-dev,llvm-tools,rust-src
+          v=0.2026.10.04.426d8b0
+          cd "$RUNNER_TEMP"
+          curl -fsSL "https://github.com/verus-lang/verus/releases/download/release/$v/verus-$v-x86-linux.zip" -o verus.zip
+          echo '624018662868563a7bec0dd07be5e4dd0c3d61124b4b55105765884bf2d4d1a0  verus.zip' | sha256sum -c -
+          unzip -q verus.zip
+          cd "$GITHUB_WORKSPACE"
+          VERUS_BIN="$RUNNER_TEMP/verus-x86-linux/verus" bash rust/tests/verify_ifc.sh
+  bazel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86
+      - run: |
+          bazel test //... //rust:export_outlines_test
+          bazel build --config=engineering-rust //rust/...
+  projections:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb
+      - run: |
+          cd python
+          uv build --wheel
+          uv run --locked --python 3.13 python -m unittest discover tests
+  risk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [audit, coverage, mutations, fuzz]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb
+      - if: matrix.task == 'audit'
+        run: |
+          cargo install --locked cargo-audit --version 0.23.0
+          cargo audit
+          cargo audit --file fuzz/Cargo.lock
+      - if: matrix.task == 'coverage'
+        run: |
+          rustup component add llvm-tools-preview
+          cargo install --locked cargo-llvm-cov --version 0.9.4
+          bash tools/quality.sh --annotate
+      - if: always() && matrix.task == 'coverage'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: coverage
+          path: target/coverage
+          if-no-files-found: error
+      - if: matrix.task == 'mutations'
+        run: |
+          cargo install --locked cargo-mutants --version 27.1.0
+          cargo mutants --file rust/src/authorization/kernel.rs --in-place --timeout 120 -- --test ifc
+      - if: matrix.task == 'fuzz'
+        run: |
+          rustup toolchain install nightly-2026-08-21 --profile minimal
+          cargo install --locked cargo-fuzz --version 0.13.2
+          mkdir -p fuzz/corpus/parser
+          cp rust/tests/fixtures/*.gol fuzz/corpus/parser/
+          for target in parser archive; do
+            cargo +nightly-2026-08-21 fuzz run "$target" -- -max_total_time=60 -max_len=131072
+          done
+          git diff --exit-code fuzz/Cargo.lock
