@@ -5,13 +5,6 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//build:rustdoc_lto_test.bzl", "rustdoc_lto_test")
 load("//build:testing.bzl", "DOCKER_E2E_TEST_EXEC_PROPERTIES")
 
-exports_files(
-    ["tests/support/rustfs.rs"],
-    visibility = [
-        "//platform/registry:__pkg__",
-        "//services/document-compiler:__pkg__",
-    ],
-)
 
 rust_library(
     name = "ontology",
@@ -27,7 +20,7 @@ rust_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
-        "//platform/ontology/rust/wire:golc_wire",
+        "//rust/wire:golc_wire",
         "@crates//:aws-sdk-s3",
         "@crates//:futures",
         "@crates//:jsonschema",
@@ -48,7 +41,7 @@ rust_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
-        "//platform/ontology/rust/wire:golc_wire",
+        "//rust/wire:golc_wire",
         "@crates//:aws-sdk-s3",
         "@crates//:futures",
         "@crates//:jsonschema",
@@ -72,7 +65,7 @@ rust_library(
             "--check-cfg=cfg(test)",
             '--check-cfg=cfg(feature,values("archive","authorization","export","outlines-compat","parser","remote"))',
         ],
-        deps = all_crate_deps(normal = True) + (["//platform/ontology/rust/wire:golc_wire"] if "archive" in features else []),
+        deps = all_crate_deps(normal = True) + (["//rust/wire:golc_wire"] if "archive" in features else []),
     )
     for name, features in [
         ("cargo_default_lib", ["archive", "authorization", "parser"]),

@@ -1,0 +1,13 @@
+[project]
+name = "gol-projections"
+version = "0.1.0"
+description = "Typed GOL projection contracts"
+requires-python = ">=3.13"
+dependencies = ["pydantic>=2.10,<3"]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gol"]

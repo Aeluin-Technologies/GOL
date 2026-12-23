@@ -583,3 +583,22 @@ async fn corruption_and_undisclosed_targets_leave_no_query_payload()
     );
     Ok(())
 }
+
+/// Measured on the pre-extraction compiler at Galadril ab7fc0fb2.
+#[test]
+fn migration_preserves_golc_and_its_independent_pin() -> fixture::TestResult {
+    let project = fixture::project(0, false)?;
+    let archive = compile_archive(&project, &fixture::environment(&project)?)?;
+    assert_eq!(
+        format!("{:x}", Sha256::digest(archive.bytes())),
+        "f1bb67d6b0ce58966f048214aecf3f6e978ddfc407e390162733e498a7d8ef4f"
+    );
+    let pin = ArchivePin([
+        0x86, 0x30, 0xc0, 0xc7, 0x7f, 0x41, 0x52, 0x5e, 0x1d, 0x7d, 0x38,
+        0x56, 0xd6, 0x8e, 0xf8, 0x79, 0x00, 0xec, 0x08, 0x03, 0x87, 0x93,
+        0x36, 0xa2, 0x84, 0x15, 0x7f, 0xce, 0xe9, 0x86, 0x87, 0x98,
+    ]);
+    assert_eq!(archive.pin(), pin);
+    ArchiveReader::open(archive.bytes(), pin)?;
+    Ok(())
+}

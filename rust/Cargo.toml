@@ -82,3 +82,7 @@ required-features = ["parser", "export"]
 
 [lints]
 workspace = true
+
+[[example]]
+name = "gol_probe"
+required-features = ["parser"]

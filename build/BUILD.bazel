@@ -1,0 +1,1 @@
+exports_files(["rustdoc_lto_test.bzl", "testing.bzl"])
