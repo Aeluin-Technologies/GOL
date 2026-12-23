@@ -61,6 +61,7 @@ jobs:
       - run: |
           cd python
           uv build --wheel
+          unzip -Z1 dist/*.whl | grep -Fx gol/py.typed
           uv run --locked --python 3.13 python -m unittest discover tests
   risk:
     runs-on: ubuntu-24.04

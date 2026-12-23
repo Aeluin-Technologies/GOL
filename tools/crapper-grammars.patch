@@ -9,7 +9,7 @@
 @@ -11,2 +14,8 @@
 -    download([language])
 -    return get_parser(language)
-+    # Bazel declares the grammars as inputs. Parser initialization needs no downloads.
++    # Use the pinned grammar packages without runtime downloads.
 +    capsule = {
 +        "python": tree_sitter_python.language,
 +        "rust": tree_sitter_rust.language,
