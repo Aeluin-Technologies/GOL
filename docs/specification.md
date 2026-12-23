@@ -26,7 +26,7 @@ the authorized projection.
 
 ## Compatibility
 
-The Cargo workspace, Bazel module and Python package start at 0.1.0.
+The Cargo workspace and Python package start at 0.1.0.
 Use signed version tags and pin the full revision in consumers. During 0.x
 reserve minor releases for breaking changes and patch releases for compatible
 fixes. The language version, a user's module version and the container

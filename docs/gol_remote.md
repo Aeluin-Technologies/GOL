@@ -123,11 +123,8 @@ and projections apply equally to the remote reader.
 cargo test --locked -p galadril-ontology --features remote --test remote -- --ignored
 cargo test --locked -p galadril-ontology --features remote --test archive_spicedb docker_rustfs_spicedb -- --ignored
 cargo test --locked -p galadril-ontology --features remote --test archive_spicedb docker_instance_archive -- --ignored
-cargo test --locked -p gateway transactions_isolate_revisions_and_recheck_authority
 cargo test --locked -p galadril-ontology --features remote --lib http_incomplete_or_non_range -- --ignored
 cargo test --locked -p galadril-ontology --features remote --test archive_spicedb docker_rustfs_benchmark -- --ignored --nocapture
-bazel test //rust:all
-bazel test //rust:remote_security_test
 ```
 
 The Docker tests use RustFS 1.0.1 pinned to the digest already deployed by

@@ -1,5 +1,4 @@
 /target/
-/bazel-*
 .venv/
 __pycache__/
 /fuzz/target/

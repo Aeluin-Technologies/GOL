@@ -13,6 +13,8 @@ mod decision;
 mod execution;
 mod flow;
 mod kernel;
+#[cfg(test)]
+mod kernel_tests;
 
 #[cfg(feature = "parser")]
 mod cedar;

@@ -2,7 +2,7 @@
 
 `galadril-ontology` is the Cargo library for the Galadril Ontology Language
 (GOL). It lives in `rust` alongside the Python projection
-client and builds under `//rust:ontology`. The public Rust API is
+client and builds with Cargo. The public Rust API is
 re-exported from `galadril_ontology`. It uses portable metadata and the
 workspace's existing `semver` and `tracing` dependencies.
 
@@ -171,13 +171,7 @@ into this model. The checked project retains expression bodies and local
 security linkage alongside the canonical modules. Source locations stay in the
 diagnostics. Validation against external authorities belongs to the next phase.
 
-For publication, the mission specifies source history in lakeFS and active
-`.golc` artifacts and operational manifests in RustFS. Older compiled
-generations can coexist temporarily for reader consistency during publication.
-The future container will use indexed, independent FlatBuffers blocks.
-Block placement, dependency indexes and range locations belong to the format
-and storage components.
-
-Run the library tests and executable Rustdoc example with
-`cargo test -p galadril-ontology` or
-`bazel test //rust:all`.
+The [GOLC container](gol_archive.md) uses indexed, independent FlatBuffers
+blocks. The host chooses how to store source revisions and publish generations.
+Run the library tests and Rustdoc examples with
+`cargo test --locked -p galadril-ontology`.

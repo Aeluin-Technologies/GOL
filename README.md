@@ -14,7 +14,6 @@ ontology graph version "1.0.0" {
 
 ```sh
 cargo test --locked --workspace --all-features
-bazel test //...
 bash rust/tests/verify_ifc.sh
 ```
 

@@ -198,27 +198,9 @@ nested values, strict nullability, write denial, mandatory business rejection,
 and unavailable SpiceDB. Containers are isolated from production data.
 
 ```sh
-bazel test //rust:export_test
-bazel test //rust:export_outlines_test
-bazel test //rust:remote_security_test
+cargo test --locked --all-features --test export
+cargo test --locked --all-features --test archive_spicedb -- --ignored
 ```
 
-The Docker target is explicitly `manual`, `local`, and `requires-docker` and
-runs the ignored Docker tests. Outlines is a manual compatibility target.
-Runtime-only Cargo builds can use `--no-default-features --features export`
-or `--no-default-features --features remote,export`. Keep the workspace Bazel
-gate separate from targeted results when platform toolchains prevent analysis.
-
-On 2026-11-15 the 11 scoped Bazel targets passed, including all four real
-Docker scenarios and the Outlines compatibility target. The measured export
-read 21,932 bytes in 13 archive GETs from a 90,632-byte artifact (24.2%).
-After grant/revocation, the warm projection needed zero additional archive
-GETs while authorization was rechecked. These counters exclude manifest
-traffic, HTTP headers, SDK retries and security-engine requests. They describe
-this fixture, not a general latency or throughput guarantee.
-
-The workspace `bazel test //...` gate stopped during document-compiler
-toolchain analysis because no matching C++ toolchain was available. Scoped
-Rust formatting, strict all-target/all-feature Clippy, Cargo regression tests
-and parser-free export builds passed. Workspace nightly formatting reports
-pre-existing differences in the Gateway IAM/directory files.
+Runtime-only builds can use `--no-default-features --features export`
+or `--no-default-features --features remote,export`.
