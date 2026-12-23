@@ -19,7 +19,7 @@ denotes a snapshot. All readers reject unknown content. The definition reader
 only accepts zero, so uploading instance bytes cannot activate a definition.
 
 The root is the last block. Every independent FlatBuffer has the `GOLB` file
-identifier and the schema in `platform/ontology/rust/wire/block.fbs`. Directory
+identifier and the schema in `rust/wire/block.fbs`. Directory
 pages use up to 32 sorted entries with inclusive upper keys and absolute
 child ranges. Each entry carries the child's digest. Leaves match exact keys.
 A child must end at or before its parent offset, so references cannot form
@@ -41,9 +41,9 @@ The forward and inverse disclosure indexes use exact endpoint keys.
 The checked-in Rust bindings are regenerated using official `flatc` 25.12.19:
 
 ```sh
-flatc --rust -o platform/ontology/rust/wire/src platform/ontology/rust/wire/block.fbs
+flatc --rust -o rust/wire/src rust/wire/block.fbs
 rustup run nightly-2026-06-30 rustfmt --edition 2024 --config-path rustfmt.toml \
-  platform/ontology/rust/wire/src/block_generated.rs
+  rust/wire/src/block_generated.rs
 ```
 
 ## Instance revisions and snapshots

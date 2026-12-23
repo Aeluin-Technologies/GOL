@@ -1,6 +1,6 @@
 # GOL source grammar
 
-[gol.pest](../../../platform/ontology/rust/src/syntax/gol.pest) is the grammar
+[gol.pest](../rust/src/syntax/gol.pest) is the grammar
 used by the embedded Rust parser. The syntax follows the declaration shapes
 in GOL v0.3 and specifies the lexical and expression rules left open by the
 draft. A `.gol` source contains one or more `ontology` blocks. Each block
@@ -126,7 +126,7 @@ scope are Phase 2 spelling choices. The AST carries every written binding and
 label declaration for later validation. Policy decisions, IFC propagation and
 runtime effects belong to later components.
 
-The [mail fixture](../../../platform/ontology/rust/tests/fixtures/mail.gol)
+The [mail fixture](../rust/tests/fixtures/mail.gol)
 combines these forms. Its `Message` refers forward to its `Attachment`
 and status types, imports a temporal type and binds a permission to SpiceDB
 and Cedar. A scoped policy supplies a GOL condition and the action describes

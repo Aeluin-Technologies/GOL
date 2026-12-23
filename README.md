@@ -1,0 +1,28 @@
+# GOL
+
+GOL describes versioned business types, relations, invariants and access
+requirements. The Rust compiler checks a set of modules and produces an
+immutable GOLC archive. A reader verifies the archive against a trusted pin
+and requests current authority before disclosing protected data.
+
+```gol
+ontology graph version "1.0.0" {
+    entity Item { field mark: i8; }
+    derive Minimum on Item.mark: i8 = -128;
+}
+```
+
+```sh
+cargo test --locked --workspace --all-features
+bazel test //...
+bash rust/tests/verify_ifc.sh
+```
+
+The last command requires Verus 0.2026.10.04.426d8b0. Docker integration
+tests run separately with `cargo test --locked --workspace --all-features -- --ignored`.
+
+- [Language specification](docs/specification.md)
+- [Architecture and public interfaces](docs/architecture.md)
+- [IFC guarantees and proof boundary](docs/gol_ifc.md#verus-boundary)
+- [Migration and commit map](migration/attestation.md)
+- [BSD 3-Clause license](LICENSE)

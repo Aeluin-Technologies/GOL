@@ -1,8 +1,8 @@
 # GOL canonical model
 
 `galadril-ontology` is the Cargo library for the Galadril Ontology Language
-(GOL). It lives in `platform/ontology/rust` alongside the Python ontology
-client and builds under `//platform/ontology/rust:ontology`. The public Rust API is
+(GOL). It lives in `rust` alongside the Python projection
+client and builds under `//rust:ontology`. The public Rust API is
 re-exported from `galadril_ontology`. It uses portable metadata and the
 workspace's existing `semver` and `tracing` dependencies.
 
@@ -18,7 +18,7 @@ workspace's existing `semver` and `tracing` dependencies.
 | `instance` | `DefinitionPin`, `Instance`, `InstanceBody`, `Assertion`, `InstanceReference`, `Validated`, `transition`, `validate`, `validate_with_definitions` |
 | `error` | `ModelError` |
 
-Compiler, security validation, artifact format and storage components will
+Compiler, security validation, artifact format and storage components
 consume the canonical model. The model's references point to declarations or
 external contracts by logical identity. The default Cargo feature
 `parser` enables the separate [source grammar](gol_grammar.md).
@@ -58,11 +58,11 @@ types belongs to semantic analysis.
 Registry still owns tenant context, immutable revisions, and publication.
 An `OntologyVersion` is the version declared by GOL, while Registry and ESKG
 pin server-owned immutable revisions in the existing tenant-scoped contract.
-See [Registry publication](gol-registry.md) and the [ESKG contract](eskg.md).
+See [Registry publication](https://github.com/Aeluin-Technologies/Galadril/blob/ab7fc0fb2ea0b37e926ab74aa2510a313759a657/docs/src/architecture/gol-registry.md) and the [ESKG contract](https://github.com/Aeluin-Technologies/Galadril/blob/ab7fc0fb2ea0b37e926ab74aa2510a313759a657/docs/src/architecture/eskg.md).
 
 ## Concrete instances
 
-The [instance module](../../../platform/ontology/rust/src/instance/mod.rs)
+The [instance module](../rust/src/instance/mod.rs)
 uses the `archive` feature for wire records and lifecycle checks. The `export`
 feature enables value validation against a complete, authorized description.
 Neither operation requires the parser. Updating an instance leaves the
@@ -74,7 +74,7 @@ scope and actor. The pin identifies one entity or relation by module, exact
 semantic version, local name, category, source commit, generation and SHA-256
 of the GOLC header. `DefinitionPin::check` checks the logical symbol and
 pin syntax. The host compares all seven values with the active publication
-before interpreting a body. See [instance authorization](gol-instance-authorization.md)
+before interpreting a body. See [instance authorization](https://github.com/Aeluin-Technologies/Galadril/blob/ab7fc0fb2ea0b37e926ab74aa2510a313759a657/docs/src/architecture/gol-instance-authorization.md)
 for admission, migration and disclosure rules.
 
 The following illustrative replacement asserts the field `count` using one
@@ -102,7 +102,7 @@ Omitted collections default to empty. Compact serialized bodies have a
 from authorized definitions. Structured and external values and unsupported
 invariant operations fail closed. For an entity or relation, the host uses
 `describe_instance_checked` to reject a partial field or role projection.
-The [validator](../../../platform/ontology/rust/src/instance/check.rs)
+The [validator](../rust/src/instance/check.rs)
 checks the complete shape and the owner-pinned invariant contract. It
 returns typed endpoint obligations and a SHA-256 digest of the composite
 key, encoded as compact JSON with sorted member names. Floating-point,
@@ -116,10 +116,10 @@ key and definition. Explicit migration requires a different generation
 of the same logical symbol. Retirement preserves the final body and is
 terminal. An archive or snapshot cannot authorize a transition.
 
-The [instance tests](../../../platform/ontology/rust/tests/support/instances/mod.rs)
+The [instance tests](../rust/tests/support/instances/mod.rs)
 cover state changes, identity substitutions, exact numeric ranges, Unicode,
 cardinalities, evidence links and predicate failures. The
-[export tests](../../../platform/ontology/rust/tests/export.rs) exercise
+[export tests](../rust/tests/export.rs) exercise
 incomplete field and role disclosure against compiled archives.
 
 ## External types and security
@@ -180,4 +180,4 @@ and storage components.
 
 Run the library tests and executable Rustdoc example with
 `cargo test -p galadril-ontology` or
-`bazel test //platform/ontology/rust:all`.
+`bazel test //rust:all`.

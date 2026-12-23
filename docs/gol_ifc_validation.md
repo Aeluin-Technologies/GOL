@@ -1,5 +1,7 @@
 # Contextual IFC validation record
 
+> Historical results from Galadril before extraction. Paths and commands below refer to that checkout.
+
 Validated locally on macOS arm64, 16 November 2026. This record covers the
 GOL library and disposable test infrastructure, not a production deployment.
 The [integration audit](gol_ifc.md) identifies remaining application boundaries.

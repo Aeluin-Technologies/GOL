@@ -72,7 +72,7 @@ subjects, context or backend error text.
 Production and `proofs/ifc.rs` import the same executable
 `src/authorization/kernel.rs`. Official Verus syntax attributes disappear in
 normal Rust builds. The pinned verifier is `0.2026.10.04.426d8b0`, using Rust
-1.98.1. `//platform/ontology/rust:ifc_verus_test` runs
+1.98.1. `//rust:ifc_verus_test` runs
 `--no-cheating --compile`; a missing or different verifier fails. Set
 `VERUS_BIN` for installations outside PATH. No `assume`, `admit`,
 `external_body` or replacement implementation bypasses verification.

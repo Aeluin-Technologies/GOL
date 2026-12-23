@@ -198,9 +198,9 @@ nested values, strict nullability, write denial, mandatory business rejection,
 and unavailable SpiceDB. Containers are isolated from production data.
 
 ```sh
-bazel test //platform/ontology/rust:export_test
-bazel test //platform/ontology/rust:export_outlines_test
-bazel test //platform/ontology/rust:remote_security_test
+bazel test //rust:export_test
+bazel test //rust:export_outlines_test
+bazel test //rust:remote_security_test
 ```
 
 The Docker target is explicitly `manual`, `local`, and `requires-docker` and

@@ -121,7 +121,7 @@ host effects. The [security compiler](gol_security.md) consumes both the
 modules and this metadata to link against pinned external schemas and approved
 adapters. Publication authorization remains with its owning service.
 
-The [mail example](../../../platform/ontology/rust/tests/fixtures/semantic_mail.gol)
-and its [attachment module](../../../platform/ontology/rust/tests/fixtures/semantic_attachments.gol)
+The [mail example](../rust/tests/fixtures/semantic_mail.gol)
+and its [attachment module](../rust/tests/fixtures/semantic_attachments.gol)
 exercise mutually importing ontologies, named and external types, typed
 constraints, an action and pending security bindings.
