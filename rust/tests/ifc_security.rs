@@ -819,3 +819,25 @@ fn rejects_incompatible_declared_copies_before_publication() -> base::TestResult
     assert!(compile(&project, &env).publishable().is_none());
     Ok(())
 }
+
+#[test]
+fn scalar_codec_is_canonical_for_all_single_octets() {
+    use galadril_ontology::authorization::CanonicalScalar;
+    for byte in 0..=u8::MAX {
+        let input = [byte];
+        for (codec, valid) in [
+            (CanonicalScalar::Utf8, byte.is_ascii()),
+            (CanonicalScalar::Boolean, byte <= 1),
+            (
+                CanonicalScalar::Variant,
+                byte.is_ascii_alphabetic() || byte == b'_',
+            ),
+        ] {
+            let value = codec.decode(&input);
+            assert_eq!(value.is_some(), valid);
+            if let Some(value) = value {
+                assert_eq!(value.encode(), input);
+            }
+        }
+    }
+}
