@@ -219,4 +219,64 @@ proof fn insert_vector(nodes: Map<int, Set<int>>, id: int, vector: Set<int>, oth
 {
 }
 
+// One induction step of the actual dictionary construction. Start with
+// three empty maps. A fresh binding either reuses an equal vector or
+// inserts one fresh node. All previously decoded tuples are preserved.
+proof fn extend_graph(
+    flat: Map<int, Set<int>>, bindings: Map<int, int>, nodes: Map<int, Set<int>>,
+    key: int, id: int, vector: Set<int>,
+)
+    requires
+        flat.dom() == bindings.dom(),
+        !bindings.dom().contains(key),
+        !nodes.dom().contains(id) || nodes[id] == vector,
+        forall |k: int| #[trigger] bindings.dom().contains(k) ==>
+            nodes.dom().contains(bindings[k]) && nodes[bindings[k]] == flat[k],
+    ensures
+        flat.insert(key, vector).dom() == bindings.insert(key, id).dom(),
+        forall |k: int| #[trigger] bindings.insert(key, id).dom().contains(k) ==>
+            nodes.insert(id, vector).dom().contains(bindings.insert(key, id)[k])
+            && nodes.insert(id, vector)[bindings.insert(key, id)[k]] == flat.insert(key, vector)[k],
+{
+    assert(flat.insert(key, vector).dom() =~= bindings.insert(key, id).dom());
+    assert forall |k: int| #[trigger] bindings.insert(key, id).dom().contains(k) implies
+        nodes.insert(id, vector).dom().contains(bindings.insert(key, id)[k])
+        && nodes.insert(id, vector)[bindings.insert(key, id)[k]] == flat.insert(key, vector)[k] by {
+        if k != key {
+            assert(bindings.dom().contains(k));
+            insert_vector(nodes, id, vector, bindings[k]);
+        }
+    }
+}
+
+// Abstract scope identifiers are injective encodings of authenticated
+// (tenant, revision, domain) tuples. Content identity is a host premise.
+proof fn scoped_lookup(
+    pages: Map<(int, int), Seq<u8>>, scope: int, foreign: int,
+    address: int, bytes: Seq<u8>,
+)
+    requires scope != foreign,
+    ensures
+        pages.insert((foreign, address), bytes).dom().contains((scope, address))
+            == pages.dom().contains((scope, address)),
+        pages.dom().contains((scope, address)) ==>
+            pages.insert((foreign, address), bytes)[(scope, address)] == pages[(scope, address)],
+{
+}
+
+proof fn verified_append(payload: Seq<u8>, offset: int, end: int, prefix: Seq<u8>, page: Seq<u8>)
+    requires
+        0 <= offset < end <= payload.len(),
+        prefix == payload.subrange(0, offset),
+        page == payload.subrange(offset, end),
+    ensures
+        prefix + page == payload.subrange(0, end),
+        end == payload.len() ==> prefix + page == payload,
+{
+    assert(prefix + page =~= payload.subrange(0, end));
+    if end == payload.len() {
+        assert(payload.subrange(0, end) =~= payload);
+    }
+}
+
 } // verus!
