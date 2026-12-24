@@ -765,3 +765,79 @@ async fn compiled_archives_guard_actual_effects_without_source_loading()
     assert_eq!(std::fs::read_to_string(&path)?, "public");
     Ok(())
 }
+
+#[test]
+fn rejects_incompatible_declared_copies_before_publication() -> base::TestResult
+{
+    use galadril_ontology::authorization::{
+        CanonicalScalar, FieldCopy, Flow, Route,
+    };
+    use galadril_ontology::{Classification, FieldRef};
+
+    let project = fixture::project()?;
+    let profile = base::symbol(&project, "Profile")?;
+    let input = FieldRef::new(profile.clone(), "minimum".parse()?);
+    let output = FieldRef::new(profile.clone(), "title".parse()?);
+    let mut env = fixture::environment(&project)?;
+    env.routes.insert(
+        Route::new(profile.clone(), Operation::Read),
+        ["read_meta".parse()?].into(),
+    );
+    env.routes.insert(
+        Route::new(input.clone(), Operation::Read),
+        Default::default(),
+    );
+    let mut copy = FieldCopy {
+        input: input.clone(),
+        output: output.clone(),
+        destination: "Internal".parse()?,
+        purpose: "Review".parse()?,
+        encoding: CanonicalScalar::Utf8,
+    };
+    env.copies = vec![copy.clone()];
+    let result = compile(&project, &env);
+    assert!(result.publishable().is_some(), "{:?}", result.issues());
+    copy.output = FieldRef::new(profile, "count".parse()?);
+    env.copies = vec![copy.clone()];
+    assert!(compile(&project, &env).publishable().is_none());
+    copy.output = output;
+    copy.encoding = CanonicalScalar::Boolean;
+    env.copies = vec![copy.clone()];
+    assert!(compile(&project, &env).publishable().is_none());
+    copy.encoding = CanonicalScalar::Utf8;
+    copy.purpose = "Unapproved".parse()?;
+    env.copies = vec![copy.clone()];
+    assert!(compile(&project, &env).publishable().is_none());
+    copy.purpose = "Review".parse()?;
+    copy.destination = "Missing".parse()?;
+    env.copies = vec![copy.clone()];
+    assert!(compile(&project, &env).publishable().is_none());
+    copy.destination = "Internal".parse()?;
+    env.copies = vec![copy];
+    env.target_floors
+        .insert(input.into(), Flow::new(Classification::Restricted));
+    assert!(compile(&project, &env).publishable().is_none());
+    Ok(())
+}
+
+#[test]
+fn scalar_codec_is_canonical_for_all_single_octets() {
+    use galadril_ontology::authorization::CanonicalScalar;
+    for byte in 0..=u8::MAX {
+        let input = [byte];
+        for (codec, valid) in [
+            (CanonicalScalar::Utf8, byte.is_ascii()),
+            (CanonicalScalar::Boolean, byte <= 1),
+            (
+                CanonicalScalar::Variant,
+                byte.is_ascii_alphabetic() || byte == b'_',
+            ),
+        ] {
+            let value = codec.decode(&input);
+            assert_eq!(value.is_some(), valid);
+            if let Some(value) = value {
+                assert_eq!(value.encode(), input);
+            }
+        }
+    }
+}

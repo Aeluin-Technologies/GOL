@@ -86,6 +86,12 @@ jobs:
             scaling.csv
           if-no-files-found: error
 
+      - name: Check shared scalar codec from Python and JVM
+        run: |
+          cargo build --locked --example scalar_probe
+          python3 interop/check.py target/debug/examples/scalar_probe
+          java interop/Check.java target/debug/examples/scalar_probe
+
       - name: Run ignored integration tests
         run: cargo test --locked --workspace --all-features -- --ignored
 

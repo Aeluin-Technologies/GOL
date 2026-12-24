@@ -275,6 +275,11 @@ fn compile_checked(
     if !issues.is_empty() {
         return Err(issues);
     }
+    for copy in &environment.copies {
+        if let Err(issue) = copy.check(project, environment, &descriptors) {
+            issues.push(issue);
+        }
+    }
     check_policy_coverage(project, &descriptors, &mut issues);
     if !issues.is_empty() {
         return Err(issues);
