@@ -39,17 +39,11 @@ impl Flow {
     /// decision gate still requires an approved sink and purpose.
     #[must_use]
     pub fn join(&self, other: &Self) -> Self {
-        let classification = match kernel::join_level(
-            rank(self.classification),
-            rank(other.classification),
-        ) {
-            0 => Classification::Public,
-            1 => Classification::Internal,
-            2 => Classification::Confidential,
-            _ => Classification::Restricted,
-        };
         Self {
-            classification,
+            classification: classification(kernel::join_level(
+                rank(self.classification),
+                rank(other.classification),
+            )),
             compartments: self
                 .compartments
                 .union(&other.compartments)
@@ -60,15 +54,38 @@ impl Flow {
         }
     }
 
+    /// Returns the greatest common lower bound for comparing policies.
+    ///
+    /// This operation may remove restrictions. Never use it to combine
+    /// observations or to authorize a downgrade.
+    #[must_use]
+    pub fn meet(&self, other: &Self) -> Self {
+        Self {
+            classification: classification(kernel::meet_level(
+                rank(self.classification),
+                rank(other.classification),
+            )),
+            compartments: self
+                .compartments
+                .intersection(&other.compartments)
+                .cloned()
+                .collect(),
+            destinations: broaden(&self.destinations, &other.destinations),
+            purposes: broaden(&self.purposes, &other.purposes),
+        }
+    }
+
     /// Checks whether this flow is at least as restrictive in every dimension.
     #[must_use]
     pub fn dominates(&self, other: &Self) -> bool {
         kernel::write_level(
             rank(other.classification),
             rank(self.classification),
-        ) && other.compartments.is_subset(&self.compartments) &&
-            narrows(&self.destinations, &other.destinations) &&
-            narrows(&self.purposes, &other.purposes)
+        ) && kernel::preserves(
+            other.compartments.is_subset(&self.compartments),
+            narrows(&self.destinations, &other.destinations),
+            narrows(&self.purposes, &other.purposes),
+        )
     }
 
     pub(super) fn permits_release(
@@ -92,6 +109,22 @@ pub(super) fn rank(classification: Classification) -> u8 {
         Classification::Confidential => 2,
         Classification::Restricted => 3,
     }
+}
+
+fn classification(level: u8) -> Classification {
+    match level {
+        0 => Classification::Public,
+        1 => Classification::Internal,
+        2 => Classification::Confidential,
+        _ => Classification::Restricted,
+    }
+}
+
+fn broaden(
+    left: &Option<BTreeSet<QualifiedName>>,
+    right: &Option<BTreeSet<QualifiedName>>,
+) -> Option<BTreeSet<QualifiedName>> {
+    Some(left.as_ref()?.union(right.as_ref()?).cloned().collect())
 }
 
 fn restrict(

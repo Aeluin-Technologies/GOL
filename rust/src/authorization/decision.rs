@@ -326,9 +326,11 @@ async fn check(
         return Err(Denial::Runtime);
     }
     if evidence.primary.instance != access.instance ||
-        &evidence.primary.instance.owner != access.route.owner() ||
-        evidence.primary.instance.tenant != evidence.principal.tenant ||
-        evidence.primary.revision.is_empty()
+        !kernel::bound_resource(
+            &evidence.primary.instance.owner == access.route.owner(),
+            evidence.primary.instance.tenant == evidence.principal.tenant,
+            !evidence.primary.revision.is_empty(),
+        )
     {
         return Err(Denial::Resource);
     }
@@ -570,10 +572,11 @@ impl RequestCheck<'_> {
         provider: &impl PermissionProvider,
     ) -> Result<(), Denial> {
         let instance = &evidence.instance;
-        if &instance.owner != route.owner() ||
-            instance.tenant != self.evidence.principal.tenant ||
-            evidence.revision.is_empty()
-        {
+        if !kernel::bound_resource(
+            &instance.owner == route.owner(),
+            instance.tenant == self.evidence.principal.tenant,
+            !evidence.revision.is_empty(),
+        ) {
             return Err(Denial::Resource);
         }
         let object_id = instance.object_id().ok_or(Denial::Resource)?;

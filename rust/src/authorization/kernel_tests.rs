@@ -44,3 +44,17 @@ fn failed_state_never_releases_even_to_the_highest_destination()
     assert_eq!((state.current, state.maximum), (2, 3));
     Ok(())
 }
+
+#[test]
+fn dimensions_and_resource_bindings_are_individually_mandatory() {
+    for bits in 0_u8..8 {
+        let (x, y, z) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+        assert_eq!(super::kernel::preserves(x, y, z), bits == 7);
+        assert_eq!(super::kernel::bound_resource(x, y, z), bits == 7);
+    }
+    for a in 0..=u8::MAX {
+        for b in 0..=u8::MAX {
+            assert_eq!(super::kernel::meet_level(a, b), a.min(b));
+        }
+    }
+}
