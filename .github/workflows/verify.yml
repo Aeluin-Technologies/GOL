@@ -279,6 +279,10 @@ jobs:
         if: matrix.task == 'fuzz'
         run: cargo +"$RUST_NIGHTLY" fuzz run archive -- -max_total_time=60 -max_len=131072
 
+      - name: Fuzz scoped provenance
+        if: matrix.task == 'fuzz'
+        run: cargo +"$RUST_NIGHTLY" fuzz run provenance -- -max_total_time=60 -max_len=131072
+
       - name: Verify fuzzing lockfile is unchanged
         if: matrix.task == 'fuzz' && !cancelled()
         run: git diff --exit-code HEAD -- fuzz/Cargo.lock
