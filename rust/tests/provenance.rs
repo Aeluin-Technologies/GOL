@@ -56,3 +56,40 @@ fn malformed_frames_cannot_amplify_work()
     assert!(Manifest::parse(scope, &wire).is_err());
     Ok(())
 }
+
+#[test]
+fn order_and_failure_are_sticky() -> Result<(), Box<dyn std::error::Error>> {
+    let scope = Scope::new(b"a", b"v1", b"test")?;
+    let mut payload = vec![1; 32768];
+    payload.extend(vec![2; 32768]);
+    let manifest = Manifest::build(scope, &payload)?;
+    let (a, b) = payload.split_at_checked(32768).ok_or("short payload")?;
+    let mut reader = manifest.reader();
+    assert!(reader.push(b).is_err());
+    assert!(reader.push(a).is_err());
+    assert!(reader.finish().is_err());
+    let mut reader = manifest.reader();
+    reader.push(a)?;
+    reader.push(b)?;
+    assert!(reader.push(&[]).is_err());
+    assert!(reader.finish().is_err());
+    Ok(())
+}
+
+#[test]
+fn boundary_round_trips() -> Result<(), Box<dyn std::error::Error>> {
+    let scope = Scope::new(b"a", b"v1", b"boundary")?;
+    for size in [1, 32767, 32768, 32769, 65535, 65536, 65537, 8 * 1024 * 1024]
+    {
+        let data = vec![3; size];
+        let wire = Manifest::build(scope, &data)?.encode();
+        assert_eq!(wire.len(), 41 + 32 * size.div_ceil(32768));
+        let root = Manifest::parse(scope, &wire)?;
+        let mut reader = root.reader();
+        for page in data.chunks(32768) {
+            reader.push(page)?;
+        }
+        assert_eq!(reader.finish()?, data);
+    }
+    Ok(())
+}

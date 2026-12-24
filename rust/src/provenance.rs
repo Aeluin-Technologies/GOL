@@ -139,10 +139,7 @@ impl Manifest {
         Ok(Self {
             scope,
             length,
-            ids: ids
-                .chunks_exact(32)
-                .map(|id| id.try_into().map_err(|_| Unavailable))
-                .collect::<Result<_, _>>()?,
+            ids: ids.as_chunks::<32>().0.to_vec(),
         })
     }
 
