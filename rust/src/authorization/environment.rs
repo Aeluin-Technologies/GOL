@@ -128,6 +128,8 @@ pub struct SecurityEnvironment {
     /// Operations the host exposes, with their required local permission
     /// names.
     pub routes: BTreeMap<Route, BTreeSet<Name>>,
+    /// Static copy contracts bound by the approved revision.
+    pub copies: Vec<super::FieldCopy>,
     /// Explicit deployment clearance floor for every GOL value.
     pub baseline: Flow,
     /// Additional floors inherited by each module's resources.
@@ -149,6 +151,7 @@ impl SecurityEnvironment {
             relationship: None,
             cedar: None,
             routes: BTreeMap::new(),
+            copies: Vec::new(),
             baseline,
             module_floors: BTreeMap::new(),
             target_floors: BTreeMap::new(),
