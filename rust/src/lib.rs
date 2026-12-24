@@ -62,6 +62,9 @@
 #[forbid(clippy::missing_safety_doc)]
 pub mod archive;
 
+#[cfg(feature = "archive")]
+pub mod provenance;
+
 #[cfg(feature = "authorization")]
 #[forbid(clippy::missing_safety_doc)]
 pub mod authorization;

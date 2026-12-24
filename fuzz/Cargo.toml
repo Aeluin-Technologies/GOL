@@ -26,3 +26,9 @@ name = "archive"
 path = "fuzz_targets/archive.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "provenance"
+path = "fuzz_targets/provenance.rs"
+test = false
+doc = false

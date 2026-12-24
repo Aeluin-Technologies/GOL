@@ -86,3 +86,7 @@ workspace = true
 [[example]]
 name = "gol_probe"
 required-features = ["parser"]
+
+[[example]]
+name = "evidence_scaling"
+required-features = ["archive"]
