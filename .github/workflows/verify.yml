@@ -1,68 +1,189 @@
-name: Verify
-on: [push, pull_request]
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
 env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_TERM_COLOR: always
+  RUST_NIGHTLY: nightly-2026-08-21
+
 jobs:
+  workflow:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
   rust:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: rustup show active-toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          key: "all"
+          persist-credentials: false
+
+      - name: Active toolchain
+        run: rustup show active-toolchain
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: all
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: |
-          rustup toolchain install nightly-2026-08-21 --profile minimal --component rustfmt
-          cargo +nightly-2026-08-21 fmt --all -- --check
-          cargo +nightly-2026-08-21 fmt --manifest-path fuzz/Cargo.toml -- --check
-          bash tools/check.sh
-          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-          RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --all-features --no-deps
-          cargo test --locked --workspace --all-features
-          cargo test --locked --workspace --all-features -- --ignored
+
+      - name: Install formatting toolchain
+        run: rustup toolchain install "$RUST_NIGHTLY" --profile minimal --component rustfmt
+
+      - name: Check formatting
+        run: |
+          cargo +"$RUST_NIGHTLY" fmt --all -- --check
+          cargo +"$RUST_NIGHTLY" fmt --manifest-path fuzz/Cargo.toml -- --check
+
+      - name: Verify repository invariants
+        run: bash tools/check.sh
+
+      - name: Run Clippy
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
+      - name: Build documentation
+        env:
+          RUSTDOCFLAGS: '-D warnings'
+        run: cargo doc --locked --workspace --all-features --no-deps
+
+      - name: Run tests
+        run: cargo test --locked --workspace --all-features
+
+      - name: Run ignored integration tests
+        run: cargo test --locked --workspace --all-features -- --ignored
+
   features:
+    name: features (${{ matrix.features }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        features: ["", parser, authorization, archive, "remote,export", default]
+        include:
+          - features: ''
+            cache-key: minimal
+          - features: parser
+            cache-key: parser
+          - features: authorization
+            cache-key: authorization
+          - features: archive
+            cache-key: archive
+          - features: remote
+            cache-key: remote
+          - features: export
+            cache-key: export
+          - features: outlines-compat
+            cache-key: outlines-compat
+          - features: 'remote,export'
+            cache-key: remote-export
+          - features: default
+            cache-key: default
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: rustup show active-toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          key: "features-${{ matrix.features }}"
+          persist-credentials: false
+
+      - name: Show active toolchain
+        run: rustup show active-toolchain
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: features-${{ matrix.cache-key }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked -p galadril-ontology --no-default-features --features "$FEATURES"
+
+      - name: Test feature configuration
         env:
           FEATURES: ${{ matrix.features }}
+        run: cargo test --locked -p galadril-ontology --no-default-features --features "$FEATURES"
+
   verus:
     runs-on: ubuntu-24.04
+    env:
+      VERUS_VERSION: '0.2026.10.04.426d8b0'
+      VERUS_RUST_VERSION: '1.98.1'
+      VERUS_SHA256: '624018662868563a7bec0dd07be5e4dd0c3d61124b4b55105765884bf2d4d1a0'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: |
-          rustup toolchain install 1.98.1 --profile minimal --component rustc-dev,llvm-tools,rust-src
-          v=0.2026.10.04.426d8b0
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install Verus toolchain
+        run: |
+          rustup toolchain install "$VERUS_RUST_VERSION" --profile minimal \
+            --component rustc-dev,llvm-tools,rust-src
+
+      - name: Download and verify Verus
+        run: |
           cd "$RUNNER_TEMP"
-          curl -fsSL "https://github.com/verus-lang/verus/releases/download/release/$v/verus-$v-x86-linux.zip" -o verus.zip
-          echo '624018662868563a7bec0dd07be5e4dd0c3d61124b4b55105765884bf2d4d1a0  verus.zip' | sha256sum -c -
+          curl --retry 3 -fsSL \
+            "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/verus-$VERUS_VERSION-x86-linux.zip" \
+            -o verus.zip
+          printf '%s  verus.zip\n' "$VERUS_SHA256" | sha256sum -c -
           unzip -q verus.zip
-          cd "$GITHUB_WORKSPACE"
-          VERUS_BIN="$RUNNER_TEMP/verus-x86-linux/verus" bash rust/tests/verify_ifc.sh
+
+      - name: Verify IFC proofs
+        run: VERUS_BIN="$RUNNER_TEMP/verus-x86-linux/verus" bash rust/tests/verify_ifc.sh
+
   projections:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: python
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb
-      - run: |
-          cd python
-          uv build --wheel
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb
+        with:
+          version: latest-known
+          require-checksums: true
+          working-directory: python
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Verify Python lockfile
+        run: uv lock --check
+
+      - name: Build wheel and verify type marker
+        run: |
+          uv build --wheel --python 3.13
           unzip -Z1 dist/*.whl | grep -Fx gol/py.typed
-          uv run --locked --python 3.13 python -m unittest discover tests
+
+      - name: Test on Python 3.13
+        run: uv run --locked --python 3.13 python -m unittest discover tests
+
+      - name: Test on Python 3.14
+        run: uv run --locked --python 3.14 python -m unittest discover tests
+
   risk:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -71,40 +192,102 @@ jobs:
       matrix:
         task: [audit, coverage, mutations, fuzz]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: rustup show active-toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          key: "risk-${{ matrix.task }}"
+          persist-credentials: false
+
+      - name: Show active toolchain
+        run: rustup show active-toolchain
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: risk-${{ matrix.task }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb
-      - if: matrix.task == 'audit'
+
+      - name: Set up uv for auditing and coverage
+        if: matrix.task == 'audit' || matrix.task == 'coverage'
+        uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: true
+          cache-suffix: risk-${{ matrix.task }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Audit Rust dependencies
+        if: matrix.task == 'audit'
         run: |
           cargo install --locked cargo-audit --version 0.23.0
           cargo audit
           cargo audit --file fuzz/Cargo.lock
-      - if: matrix.task == 'coverage'
+
+      - name: Audit Python dependencies
+        if: matrix.task == 'audit' && !cancelled()
+        working-directory: python
+        run: uv audit --locked
+
+      - name: Generate coverage and complexity report
+        if: matrix.task == 'coverage'
         run: |
           rustup component add llvm-tools-preview
           cargo install --locked cargo-llvm-cov --version 0.9.4
           bash tools/quality.sh --annotate
-      - if: always() && matrix.task == 'coverage'
+
+      - name: Upload coverage report
+        if: always() && matrix.task == 'coverage'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: coverage
           path: target/coverage
           if-no-files-found: error
-      - if: matrix.task == 'mutations'
+
+      - name: Run mutation tests
+        if: matrix.task == 'mutations'
         run: |
           cargo install --locked cargo-mutants --version 27.1.0
-          cargo mutants --file rust/src/authorization/kernel.rs --in-place --timeout 120 -- --lib --test ifc
-      - if: matrix.task == 'fuzz'
+          cargo mutants --file rust/src/authorization/kernel.rs --in-place \
+            --timeout 120 -- --lib --test ifc
+
+      - name: Upload mutation report
+        if: ${{ !cancelled() && matrix.task == 'mutations' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mutants-out
+          path: mutants.out/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Install fuzzing tools
+        if: matrix.task == 'fuzz'
         run: |
-          rustup toolchain install nightly-2026-08-21 --profile minimal
+          rustup toolchain install "$RUST_NIGHTLY" --profile minimal
           cargo install --locked cargo-fuzz --version 0.13.2
+
+      - name: Seed parser corpus
+        if: matrix.task == 'fuzz'
+        run: |
           mkdir -p fuzz/corpus/parser
           cp rust/tests/fixtures/*.gol fuzz/corpus/parser/
-          for target in parser archive; do
-            cargo +nightly-2026-08-21 fuzz run "$target" -- -max_total_time=60 -max_len=131072
-          done
-          git diff --exit-code fuzz/Cargo.lock
+
+      - name: Fuzz parser
+        if: matrix.task == 'fuzz'
+        run: cargo +"$RUST_NIGHTLY" fuzz run parser -- -max_total_time=60 -max_len=131072
+
+      - name: Fuzz archive
+        if: matrix.task == 'fuzz'
+        run: cargo +"$RUST_NIGHTLY" fuzz run archive -- -max_total_time=60 -max_len=131072
+
+      - name: Verify fuzzing lockfile is unchanged
+        if: matrix.task == 'fuzz' && !cancelled()
+        run: git diff --exit-code HEAD -- fuzz/Cargo.lock
+
+      - name: Upload fuzzing failure artifacts
+        if: failure() && matrix.task == 'fuzz'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fuzz-failures
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
