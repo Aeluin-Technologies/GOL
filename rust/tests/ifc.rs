@@ -144,3 +144,84 @@ fn generated_label_joins_preserve_the_full_partial_order()
     }
     Ok(())
 }
+
+fn sample_flow(bits: u8) -> Result<Flow, Box<dyn std::error::Error>> {
+    let mut flow = Flow::new(match bits & 3 {
+        0 => Classification::Public,
+        1 => Classification::Internal,
+        2 => Classification::Confidential,
+        _ => Classification::Restricted,
+    });
+    let point: galadril_ontology::QualifiedName = "Point".parse()?;
+    if bits & 4 != 0 {
+        flow.compartments.insert(point.clone());
+    }
+    for (shift, dimension) in
+        [(3, &mut flow.destinations), (5, &mut flow.purposes)]
+    {
+        *dimension = match (bits >> shift) & 3 {
+            0 => None,
+            1 => Some(Default::default()),
+            2 => Some([point.clone()].into()),
+            _ => Some(["Other".parse()?].into()),
+        };
+    }
+    Ok(flow)
+}
+
+#[test]
+fn product_order_matches_independent_membership_oracle()
+-> Result<(), Box<dyn std::error::Error>> {
+    let point: galadril_ontology::QualifiedName = "Point".parse()?;
+    let choices = [15_u8, 0, 1, 2];
+    let mask = |bits: u8, shift: u32| {
+        choices.get(usize::from((bits >> shift) & 3)).copied()
+    };
+    for a in 0_u8..128 {
+        let left = sample_flow(a)?;
+        let mut ceiling = Clearance::new(Classification::Restricted);
+        ceiling.compartments.insert(point.clone());
+        for b in 0_u8..128 {
+            let right = sample_flow(b)?;
+            let joined = left.join(&right);
+            let met = left.meet(&right);
+            let mut context =
+                Computation::from_inputs(ceiling.clone(), left.clone())?;
+            context.observe(&right)?;
+            assert_eq!(context.current_label()?, &joined);
+            let mut flows = a & 3 <= b & 3 && a & 4 <= b & 4;
+            for (shift, meet, join) in [
+                (3, &met.destinations, &joined.destinations),
+                (5, &met.purposes, &joined.purposes),
+            ] {
+                let x = mask(a, shift).ok_or("missing source")?;
+                let y = mask(b, shift).ok_or("missing destination")?;
+                flows &= y & x == y;
+                for (i, name) in ["Point", "Other", "Fresh"].iter().enumerate()
+                {
+                    let key: galadril_ontology::QualifiedName =
+                        name.parse()?;
+                    assert_eq!(
+                        meet.as_ref().is_none_or(|s| s.contains(&key)),
+                        (x | y) & (1 << i) != 0
+                    );
+                    assert_eq!(
+                        join.as_ref().is_none_or(|s| s.contains(&key)),
+                        (x & y) & (1 << i) != 0
+                    );
+                }
+            }
+            assert_eq!(right.dominates(&left), flows);
+            assert_eq!(left.join(&met), left);
+            assert_eq!(left.meet(&joined), left);
+            let permit = |n| matches!(n, 0 | 2);
+            let allowed =
+                flows && permit((b >> 3) & 3) && permit((b >> 5) & 3);
+            assert_eq!(
+                context.check_write(&right, &point, &point).is_ok(),
+                allowed
+            );
+        }
+    }
+    Ok(())
+}
