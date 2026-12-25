@@ -120,3 +120,61 @@ fn scalar<'a>(
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::semantic::{Environment, analyze_project};
+    use crate::syntax::parse_source;
+    use crate::{ExternalTypeRegistry, ModuleVersion, Version};
+
+    #[test]
+    fn resolves_only_exact_stored_scalar_fields()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = parse_source(
+            "copy.gol",
+            r#"
+            ontology fixture.copy version "1.0.0" {
+                type Alias = String;
+                enum Flag { On, Off }
+                struct Container { field text: String; }
+                entity Device {
+                    key id: String;
+                    field name: Alias;
+                    field flag: Flag;
+                    field nested: Container;
+                }
+                relation Link {
+                    role source: Device [1..1];
+                    role target: Device [1..1];
+                    field active: bool;
+                }
+            }
+        "#,
+        )?;
+        let registry = ExternalTypeRegistry::default();
+        let project =
+            analyze_project(&[source], &Environment::new(&registry))?;
+        let module =
+            ModuleVersion::new("fixture.copy".parse()?, Version::new(1, 0, 0));
+        for (owner, field, expected) in [
+            ("Device", "name", Some(CanonicalScalar::Utf8)),
+            ("Device", "flag", Some(CanonicalScalar::Variant)),
+            ("Link", "active", Some(CanonicalScalar::Boolean)),
+            ("Device", "id", None),
+            ("Device", "nested", None),
+            ("Device", "unknown", None),
+            ("Container", "text", None),
+        ] {
+            let input = FieldRef::new(
+                module.reference(owner.parse()?),
+                field.parse()?,
+            );
+            assert_eq!(
+                scalar(&project, &input).map(|(_, encoding)| encoding),
+                expected
+            );
+        }
+        Ok(())
+    }
+}

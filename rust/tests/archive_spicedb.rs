@@ -6,6 +6,7 @@ mod fixture;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "remote")]
 pub(crate) use fixture as base;
 use fixture::{
     Runtime, TestError, TestResult, access, environment, project, runtime,
