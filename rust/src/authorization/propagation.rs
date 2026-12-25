@@ -450,3 +450,67 @@ pub(super) fn inherited(route: &Route) -> Option<Route> {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authorization::AuthorityRevision;
+    use crate::semantic::{Environment, analyze_project};
+    use crate::syntax::parse_source;
+    use crate::{
+        Classification, ExternalTypeRegistry, ModuleVersion, Version,
+        VersionedName,
+    };
+
+    #[test]
+    fn owned_attribute_protects_field_and_derived_value()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = parse_source(
+            "owned.gol",
+            r#"
+            ontology fixture.owned version "1.0.0" {
+                attribute Subject: String;
+                entity Message {
+                    owns Subject [1..1];
+                    field title: String;
+                }
+                derive Title on Message.title: String = Subject;
+            }
+        "#,
+        )?;
+        let registry = ExternalTypeRegistry::default();
+        let project =
+            analyze_project(&[source], &Environment::new(&registry))?;
+        let module = ModuleVersion::new(
+            "fixture.owned".parse()?,
+            Version::new(1, 0, 0),
+        );
+        let pin = AuthorityRevision::new(
+            VersionedName::new(
+                "fixture.policy".parse()?,
+                Version::new(1, 0, 0),
+            ),
+            [1; 32],
+        );
+        let mut env =
+            SecurityEnvironment::new(pin, Flow::new(Classification::Public));
+        let secret = Flow::new(Classification::Restricted);
+        env.target_floors.insert(
+            module.reference("Subject".parse()?).into(),
+            secret.clone(),
+        );
+        let propagated =
+            propagate(&project, &env).map_err(|_| "propagation failed")?;
+        for field in ["Subject", "title"] {
+            let key = FieldRef::new(
+                module.reference("Message".parse()?),
+                field.parse()?,
+            );
+            assert_eq!(
+                propagated.flows.get(&Reference::Field(key)),
+                Some(&secret)
+            );
+        }
+        Ok(())
+    }
+}
