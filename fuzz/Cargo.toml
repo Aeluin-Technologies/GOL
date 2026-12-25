@@ -32,3 +32,9 @@ name = "provenance"
 path = "fuzz_targets/provenance.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "deduction"
+path = "fuzz_targets/deduction.rs"
+test = false
+doc = false
