@@ -51,6 +51,7 @@ pub struct RemoteStore {
     pub(super) cache: Arc<Cache>,
     pub(super) counters: Arc<Counters>,
     pub(super) range_flights: Arc<RangeFlights>,
+    pub(super) definitions: crate::archive::DefinitionCache,
 }
 
 impl RemoteStore {
@@ -120,6 +121,7 @@ impl RemoteStore {
             cache,
             counters: Arc::default(),
             range_flights: Arc::default(),
+            definitions: crate::archive::DefinitionCache::default(),
         })
     }
 

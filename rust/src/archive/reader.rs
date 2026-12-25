@@ -14,6 +14,7 @@ use super::container::{
     AUTHORITY, Content, DECLARATIONS, HEADER_LEN, MAX_LEVEL, PAGE_SIZE,
     Pointer, SCALARS, block, digest, header, link_key, route_key, target_key,
 };
+use super::definitions::{Decoders, DefinitionCache};
 use super::{
     ArchiveError, ArchivePin, Direction, InvariantContractError, Symbol,
 };
@@ -147,7 +148,7 @@ impl RangeReader for LocalFile {
 /// checks live permissions and current, request-bound runtime evidence.
 pub struct ArchiveReader<R> {
     index: Index<R>,
-    authority: auth::ArchivedAuthority,
+    authority: Arc<auth::ArchivedAuthority>,
 }
 
 impl<R: RangeReader> ArchiveReader<R> {
@@ -339,7 +340,8 @@ impl<R: RangeReader> ArchiveReader<R> {
     /// Fails on source I/O errors, an invalid archive or a mismatch with the
     /// supplied pin. A source must support synchronous positional reads.
     pub fn open(source: R, pin: ArchivePin) -> Result<Self, ArchiveError> {
-        let mut opening = std::pin::pin!(Self::open_mode(source, pin, true));
+        let mut opening =
+            std::pin::pin!(Self::open_mode(source, pin, true, None));
         // The synchronous mode uses only ready local reads, even when a
         // caller implements both methods on its range source.
         match opening
@@ -361,21 +363,45 @@ impl<R: RangeReader> ArchiveReader<R> {
         source: R,
         pin: ArchivePin,
     ) -> Result<Self, ArchiveError> {
-        Self::open_mode(source, pin, false).await
+        Self::open_mode(source, pin, false, None).await
+    }
+
+    /// Reopens an archive with a namespace-local static definition cache.
+    /// The caller still supplies an independently trusted, current pin.
+    ///
+    /// # Errors
+    ///
+    /// Propagates all verification and I/O failures of [Self::open_async].
+    /// A poisoned cache fails closed.
+    pub async fn open_cached(
+        source: R,
+        pin: ArchivePin,
+        cache: &DefinitionCache,
+    ) -> Result<Self, ArchiveError> {
+        Self::open_mode(source, pin, false, Some(cache)).await
     }
 
     async fn open_mode(
         source: R,
         pin: ArchivePin,
         synchronous: bool,
+        cache: Option<&DefinitionCache>,
     ) -> Result<Self, ArchiveError> {
-        let (index, content) = Index::open(source, pin, synchronous).await?;
+        let (mut index, content) =
+            Index::open(source, pin, synchronous).await?;
         if content != Content::Definitions {
             return Err(ArchiveError::Version);
         }
+        index.decoders = cache.map(|cache| cache.select(pin)).transpose()?;
         let authority = index
             .record(AUTHORITY, Kind::Authority, |record| {
-                auth::ArchivedAuthority::decode(payload(record)?)
+                let bytes = payload(record)?;
+                match &index.decoders {
+                    Some(cache) => cache.authority(bytes),
+                    None => {
+                        auth::ArchivedAuthority::decode(bytes).map(Arc::new)
+                    },
+                }
             })
             .await?
             .ok_or(ArchiveError::Invalid)?;
@@ -682,6 +708,7 @@ pub(super) struct Index<R> {
     source: R,
     synchronous: bool,
     pages: Mutex<Pages>,
+    decoders: Option<Arc<Decoders>>,
 }
 
 impl<R: RangeReader> Index<R> {
@@ -713,6 +740,7 @@ impl<R: RangeReader> Index<R> {
             source,
             synchronous,
             pages: Mutex::new(BTreeMap::new()),
+            decoders: None,
         };
         Ok((index, content))
     }
@@ -778,12 +806,19 @@ impl<R: RangeReader> Index<R> {
         consume(checked_record(&bytes, key, kind)?).map(Some)
     }
 
+    fn decode_route(&self, bytes: &[u8]) -> Result<Descriptor, ArchiveError> {
+        match &self.decoders {
+            Some(cache) => cache.route(bytes),
+            None => auth::decode_route(bytes),
+        }
+    }
+
     async fn route(
         &self,
         route: &Route,
     ) -> Result<Option<Descriptor>, ArchiveError> {
         self.record(&route_key(route), Kind::Route, |record| {
-            auth::decode_route(payload(record)?)
+            self.decode_route(payload(record)?)
         })
         .await
     }
@@ -824,7 +859,7 @@ impl<R: RangeReader> Index<R> {
                     let record = checked_record(&bytes, &key, Kind::Route)?;
                     result.insert(
                         (*route).clone(),
-                        auth::decode_route(payload(record)?)?,
+                        self.decode_route(payload(record)?)?,
                     );
                 }
             }

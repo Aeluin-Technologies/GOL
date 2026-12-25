@@ -45,9 +45,10 @@ impl RemoteArchive {
         let generation = artifact.id;
         let provenance = artifact.provenance.clone();
         let pin = ArchivePin(artifact.pin);
-        let reader = ArchiveReader::open_async(
+        let reader = ArchiveReader::open_cached(
             Source::new(store, artifact, lifetime),
             pin,
+            &store.definitions,
         )
         .await
         .map_err(map_archive)?;
