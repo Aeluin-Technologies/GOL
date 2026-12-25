@@ -279,4 +279,141 @@ proof fn verified_append(payload: Seq<u8>, offset: int, end: int, prefix: Seq<u8
     }
 }
 
+// The executable classification enum has exactly ranks 0 through 3.
+// Set membership represents a point of the fixed vocabulary.
+spec fn family(f: Set<Label>) -> bool {
+    forall |x: Label| #[trigger] f.contains(x) ==> x.level <= 3
+}
+
+spec fn reaches(f: Set<Label>, n: u8) -> bool {
+    exists |x: Label| #[trigger] f.contains(x) && x.level >= n
+}
+
+spec fn below(f: Set<Label>, n: u8) -> bool {
+    exists |x: Label| #[trigger] f.contains(x) && x.level <= n
+}
+
+spec fn supremum(f: Set<Label>) -> Label {
+    Label {
+        level: if reaches(f, 3) { 3 } else if reaches(f, 2) { 2 }
+            else if reaches(f, 1) { 1 } else { 0 },
+        compartments: Set::new(|i: int|
+            exists |x: Label| #[trigger] f.contains(x) && x.compartments.contains(i)),
+        destinations: Set::new(|i: int|
+            forall |x: Label| #[trigger] f.contains(x) ==> x.destinations.contains(i)),
+        purposes: Set::new(|i: int|
+            forall |x: Label| #[trigger] f.contains(x) ==> x.purposes.contains(i)),
+    }
+}
+
+spec fn infimum(f: Set<Label>) -> Label {
+    Label {
+        level: if below(f, 0) { 0 } else if below(f, 1) { 1 }
+            else if below(f, 2) { 2 } else { 3 },
+        compartments: Set::new(|i: int|
+            forall |x: Label| #[trigger] f.contains(x) ==> x.compartments.contains(i)),
+        destinations: Set::new(|i: int|
+            exists |x: Label| #[trigger] f.contains(x) && x.destinations.contains(i)),
+        purposes: Set::new(|i: int|
+            exists |x: Label| #[trigger] f.contains(x) && x.purposes.contains(i)),
+    }
+}
+
+proof fn family_bounds(f: Set<Label>, member: Label)
+    requires family(f), f.contains(member),
+    ensures
+        flows(member, supremum(f)),
+        flows(infimum(f), member),
+        supremum(f).level <= 3, infimum(f).level <= 3,
+{
+    assert(member.level <= 3);
+    assert(member.level >= 1 ==> reaches(f, 1));
+    assert(member.level >= 2 ==> reaches(f, 2));
+    assert(member.level >= 3 ==> reaches(f, 3));
+    assert(member.level <= 0 ==> below(f, 0));
+    assert(member.level <= 1 ==> below(f, 1));
+    assert(member.level <= 2 ==> below(f, 2));
+}
+
+proof fn least_upper(f: Set<Label>, upper: Label)
+    requires family(f), upper.level <= 3,
+        forall |x: Label| #[trigger] f.contains(x) ==> flows(x, upper),
+    ensures flows(supremum(f), upper),
+{
+    assert forall |x: Label| #[trigger] f.contains(x) implies x.level <= upper.level by {
+        assert(flows(x,upper));
+    }
+    assert forall |i: int| #[trigger] supremum(f).compartments.contains(i)
+        implies upper.compartments.contains(i) by {
+        let x = choose |x: Label| #[trigger] f.contains(x) && x.compartments.contains(i);
+        assert(flows(x,upper));
+    }
+    assert forall |i: int| #[trigger] upper.destinations.contains(i)
+        implies supremum(f).destinations.contains(i) by {
+        assert forall |x: Label| #[trigger] f.contains(x) implies x.destinations.contains(i) by {
+            assert(flows(x, upper));
+        }
+    }
+    assert forall |i: int| #[trigger] upper.purposes.contains(i)
+        implies supremum(f).purposes.contains(i) by {
+        assert forall |x: Label| #[trigger] f.contains(x) implies x.purposes.contains(i) by {
+            assert(flows(x, upper));
+        }
+    }
+}
+
+proof fn greatest_lower(f: Set<Label>, lower: Label)
+    requires family(f), lower.level <= 3,
+        forall |x: Label| #[trigger] f.contains(x) ==> flows(lower, x),
+    ensures flows(lower, infimum(f)),
+{
+    assert forall |x: Label| #[trigger] f.contains(x) implies lower.level <= x.level by {
+        assert(flows(lower,x));
+    }
+    assert forall |i: int| #[trigger] lower.compartments.contains(i)
+        implies infimum(f).compartments.contains(i) by {
+        assert forall |x: Label| #[trigger] f.contains(x) implies x.compartments.contains(i) by {
+            assert(flows(lower,x));
+        }
+    }
+    assert forall |i: int| #[trigger] infimum(f).destinations.contains(i)
+        implies lower.destinations.contains(i) by {
+        let x = choose |x: Label| #[trigger] f.contains(x) && x.destinations.contains(i);
+        assert(flows(lower,x));
+    }
+    assert forall |i: int| #[trigger] infimum(f).purposes.contains(i)
+        implies lower.purposes.contains(i) by {
+        let x = choose |x: Label| #[trigger] f.contains(x) && x.purposes.contains(i);
+        assert(flows(lower,x));
+    }
+}
+
+proof fn empty_family(candidate: Label)
+    requires candidate.level <= 3,
+    ensures flows(supremum(Set::empty()), candidate),
+        flows(candidate, infimum(Set::empty())),
+        supremum(Set::empty()).level == 0,
+        infimum(Set::empty()).level == 3,
+{
+    least_upper(Set::empty(), candidate);
+    greatest_lower(Set::empty(), candidate);
+}
+
+// Choosing another witness may add checks. It cannot remove obligations
+// or downgrade any previously observed value or branch predicate.
+proof fn no_alternative_release(
+    previous: Label, branch: Label, sink: Label,
+    actual: Set<int>, alternative: Set<int>, live: Set<int>,
+)
+    ensures
+        (flows(join(previous,branch), sink) && actual.union(alternative).subset_of(live)) ==
+        (flows(previous, sink) && flows(branch, sink) && actual.subset_of(live)
+            && alternative.subset_of(live)),
+        !flows(branch, sink) ==> !flows(join(previous, branch), sink),
+        !actual.subset_of(live) ==> !actual.union(alternative).subset_of(live),
+{
+    product_bounds(previous, branch, sink);
+    compose(actual, alternative, live, 0);
+}
+
 } // verus!
