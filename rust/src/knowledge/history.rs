@@ -85,7 +85,7 @@ impl Interval {
 }
 
 /// A nonzero proposition identifier scoped by the exact model revision.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Statement {
     model: SymbolRef,
     id: NonZeroU64,
@@ -195,13 +195,13 @@ impl Assertion {
     }
 }
 
-/// An inaccessible, incomplete or unverified history.
+/// An inaccessible, incomplete or unverified history or query.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Unavailable;
 
 impl fmt::Display for Unavailable {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("history unavailable")
+        out.write_str("knowledge unavailable")
     }
 }
 
@@ -283,7 +283,10 @@ impl History {
             .entries
             .partition_point(|entry| entry.recorded <= cutoff);
         let entries = self.entries.get(..end).ok_or(Unavailable)?;
-        Ok(Snapshot { entries })
+        Ok(Snapshot {
+            statement: &self.statement,
+            entries,
+        })
     }
 }
 
@@ -302,10 +305,17 @@ pub enum Status {
 
 /// A borrowed complete prefix at an authorized recording cut.
 pub struct Snapshot<'a> {
+    statement: &'a Statement,
     entries: &'a [Assertion],
 }
 
 impl Snapshot<'_> {
+    /// The model-scoped assertion key bound to this prefix.
+    #[must_use]
+    pub fn statement(&self) -> &Statement {
+        self.statement
+    }
+
     /// Returns the full prefix in revision order, including replaced
     /// assertions.
     #[must_use]

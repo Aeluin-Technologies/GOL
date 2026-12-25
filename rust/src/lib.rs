@@ -77,6 +77,7 @@ pub mod checked;
 #[cfg(feature = "authorization")]
 pub mod connection;
 pub mod deduction;
+pub mod grounding;
 #[cfg(feature = "archive")]
 pub mod instance;
 pub mod knowledge;

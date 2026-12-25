@@ -434,3 +434,29 @@ fn only_authorized_evidence_can_be_grounded() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn dictionary_covers_every_premise_and_head_at_the_pinned_program()
+-> TestResult {
+    use galadril_ontology::deduction::{Atom, Rule, RuleId, Scope, Snapshot};
+    use galadril_ontology::grounding::Dictionary;
+    let scope = Scope::new([1; 32], [2; 32], 1)?;
+    let claim = Statement::new(symbol("Model", 1)?, NonZeroU64::MIN);
+    let dict = Dictionary::new(scope, &[(claim, Atom(0), Atom(1))])?;
+    for (body, head, expected) in [(0, 1, true), (2, 0, false), (0, 2, false)]
+    {
+        let rule = Rule::new(RuleId(7), &[Atom(body)], Atom(head))?;
+        let db = Snapshot::new(scope, &[Atom(0)], &[rule])?;
+        assert_eq!(dict.covers(&db, Atom(1)), expected);
+    }
+    for (tenant, program, expected) in
+        [(1, 2, true), (3, 2, false), (1, 3, false)]
+    {
+        let next = Scope::new([tenant; 32], [program; 32], 2)?;
+        assert_eq!(
+            dict.covers(&Snapshot::new(next, &[], &[])?, Atom(1)),
+            expected
+        );
+    }
+    Ok(())
+}

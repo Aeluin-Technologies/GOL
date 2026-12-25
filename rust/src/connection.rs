@@ -6,6 +6,7 @@
 
 use crate::authorization::{Computation, Flow};
 use crate::deduction::{Atom, Engine, Scope, Snapshot, verify};
+use crate::grounding::Dictionary;
 use crate::knowledge::Unavailable;
 use crate::{QualifiedName, SymbolRef, knowledge_kernel};
 
@@ -112,6 +113,8 @@ pub enum Answer {
 
 /// Whole-partition guard, including the labels of absence and control.
 pub struct Query<'a> {
+    /// Typed proposition dictionary authenticated under the program pin.
+    pub dictionary: &'a Dictionary,
     /// Independent, authenticated database for certificate replay.
     pub snapshot: &'a Snapshot,
     /// Upper bound for all facts, alternatives and absence in this partition.
@@ -157,6 +160,9 @@ impl Query<'_> {
                 .ok()?;
             if authorize(Stage::Read, (self, target))? != self.snapshot.scope()
             {
+                return None;
+            }
+            if !self.dictionary.covers(self.snapshot, target) {
                 return None;
             }
             let certificate = engine.derive(self.snapshot).ok()?;
