@@ -2,12 +2,15 @@
 #![cfg(feature = "authorization")]
 
 use std::cell::Cell;
+use std::num::NonZeroU64;
 
 use galadril_ontology::authorization::{Clearance, Computation, Flow};
 use galadril_ontology::connection::{
     Answer, Bounds, Connection, Port, Query, Stage,
 };
 use galadril_ontology::deduction::{Atom, Reference, Scope, Snapshot};
+use galadril_ontology::grounding::Dictionary;
+use galadril_ontology::knowledge::Statement;
 use galadril_ontology::{Classification, ModuleVersion, SymbolRef, Version};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -99,7 +102,16 @@ fn empty_answers_and_failed_rechecks_cannot_be_laundered() -> TestResult {
         purpose: "Review".parse()?,
         destination: "Internal".parse()?,
     };
+    let dict = Dictionary::new(
+        scope,
+        &[(
+            Statement::new(symbol("Model", 1)?, NonZeroU64::MIN),
+            Atom(0),
+            Atom(1),
+        )],
+    )?;
     let mut query = Query {
+        dictionary: &dict,
         snapshot: &snapshot,
         partition: &public,
         program: &public,
@@ -175,7 +187,16 @@ fn forbidden_use_never_invokes_an_engine() -> TestResult {
         purpose: "Review".parse()?,
         destination: "Internal".parse()?,
     };
+    let dict = Dictionary::new(
+        scope,
+        &[(
+            Statement::new(symbol("Model", 1)?, NonZeroU64::MIN),
+            Atom(0),
+            Atom(1),
+        )],
+    )?;
     let mut query = Query {
+        dictionary: &dict,
         snapshot: &snapshot,
         partition: &restricted,
         program: &restricted,
@@ -199,6 +220,18 @@ fn forbidden_use_never_invokes_an_engine() -> TestResult {
     assert_eq!(
         query.answer(&mut fresh()?, Atom(0), &engine, |_, _| Some(scope)),
         Ok(Answer::Derived)
+    );
+    assert!(
+        query
+            .answer(&mut fresh()?, Atom(2), &engine, |_, _| Some(scope))
+            .is_err()
+    );
+    let unknown = Snapshot::new(scope, &[Atom(2)], &[])?;
+    query.snapshot = &unknown;
+    assert!(
+        query
+            .answer(&mut fresh()?, Atom(0), &engine, |_, _| Some(scope))
+            .is_err()
     );
     assert_eq!(engine.0.get(), 1);
     Ok(())

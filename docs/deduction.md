@@ -141,3 +141,19 @@ includes control labels even on absence, and consults live host authority
 before evaluation and again before returning. The host checks membership
 of the target in its authenticated dictionary and remains responsible for
 publication fencing, cache isolation and confinement of untrusted engines.
+
+## Grounding evidence from the standard library
+
+The first typed dictionary assigns two distinct atoms to each model-scoped
+statement, one for support and one for refutation. Require an injection
+from (statement, polarity) to atom within one authenticated tenant and
+program pin. The dictionary is constant across revisions of that program.
+Unknown emits neither atom. Supported and refuted emit their respective
+atom. Conflicting emits both. This mapping never turns a denied read into a
+fact set. Only an authorized history snapshot can be projected. Bind each
+source snapshot, cut, query instant, model and mapping to the host evidence
+before assembling the database. The pure projection does not authenticate
+any of these. An unlisted target, fact, premise or conclusion denies a
+guarded query even if the pure ground algorithm could evaluate its key.
+The bound of 32,768 statements follows from two disjoint u16 keys each.
+Validate once at creation and check tuple membership in logarithmic time.

@@ -354,3 +354,83 @@ fn conflicting_chains_match_an_independent_last_value_oracle() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn diagnostics_have_bounded_distinct_categories() {
+    use galadril_ontology::deduction::Error as D;
+    use galadril_ontology::knowledge::{
+        HistoryError as H, MeasurementError as M,
+    };
+    let errors: &[&dyn Error] = &[
+        &H::EmptyInterval,
+        &H::FutureProduction,
+        &H::MissingPredecessor,
+        &H::StalePredecessor,
+        &H::OutOfOrder,
+        &H::Capacity,
+        &M::Exponent,
+        &M::Denominator,
+        &M::Precision,
+        &M::Scale,
+        &M::Incompatible,
+        &D::Limit,
+        &D::Duplicate,
+        &D::Scope,
+        &D::Proof,
+        &Unavailable,
+    ];
+    let mut messages = std::collections::BTreeSet::new();
+    for error in errors {
+        let message = error.to_string();
+        assert!((1..=64).contains(&message.len()));
+        assert!(message.bytes().all(|c| c.is_ascii_lowercase() || c == b' '));
+        assert!(messages.insert(message));
+    }
+}
+
+#[test]
+fn only_authorized_evidence_can_be_grounded() -> TestResult {
+    use galadril_ontology::deduction::{Atom, Scope};
+    use galadril_ontology::grounding::Dictionary;
+    let a = Statement::new(symbol("Model", 1)?, NonZeroU64::MIN);
+    let b = Statement::new(symbol("Model", 2)?, NonZeroU64::MIN);
+    let scope = Scope::new([1; 32], [2; 32], 1)?;
+    let entry = (a.clone(), Atom(0), Atom(1));
+    for pair in [
+        (a.clone(), Atom(2), Atom(3)),
+        (b.clone(), Atom(1), Atom(3)),
+        (b.clone(), Atom(2), Atom(2)),
+    ] {
+        assert!(Dictionary::new(scope, &[entry.clone(), pair]).is_err());
+    }
+    let dict = Dictionary::new(scope, &[entry])?;
+    let mut history = History::new(a);
+    let interval = Interval::new(ValidAt(1), ValidAt(4))?;
+    for (n, attitude) in [
+        (1, Attitude::Hypothesis),
+        (2, Attitude::Support),
+        (3, Attitude::Refute),
+    ] {
+        history.append(Assertion::new(
+            interval,
+            ProducedAt(0),
+            RecordedAt(n),
+            attitude,
+            None,
+        )?)?;
+    }
+    for (cut, expected) in
+        [(1, vec![]), (2, vec![Atom(0)]), (3, vec![Atom(0), Atom(1)])]
+    {
+        let snapshot = history.snapshot(RecordedAt(cut), |_, _| Ok(()))?;
+        assert_eq!(dict.facts(&snapshot, ValidAt(2))?, expected);
+    }
+    assert!(
+        dict.facts(
+            &History::new(b).snapshot(RecordedAt(1), |_, _| Ok(()))?,
+            ValidAt(1)
+        )
+        .is_err()
+    );
+    Ok(())
+}
