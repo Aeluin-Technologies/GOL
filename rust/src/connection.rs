@@ -128,7 +128,8 @@ pub struct Query<'a> {
 
 impl Query<'_> {
     /// Consults the host twice, including on an empty model. The host must
-    /// bind the principal, exact database, target and channel, reauthorize
+    /// check target membership in the pinned dictionary, bind the principal,
+    /// exact database and channel, and reauthorize
     /// the complete history at a consistent revision per decision and return
     /// the approved scope. No result or permission is cached.
     ///
@@ -147,12 +148,6 @@ impl Query<'_> {
             for label in [self.partition, self.program, self.control] {
                 context.observe(label).ok()?;
             }
-            if authorize(Stage::Read, (self, target))? != self.snapshot.scope()
-            {
-                return None;
-            }
-            let certificate = engine.derive(self.snapshot).ok()?;
-            let model = verify(self.snapshot, &certificate).ok()?;
             context
                 .check_write(
                     self.sink,
@@ -160,6 +155,12 @@ impl Query<'_> {
                     &self.connection.purpose,
                 )
                 .ok()?;
+            if authorize(Stage::Read, (self, target))? != self.snapshot.scope()
+            {
+                return None;
+            }
+            let certificate = engine.derive(self.snapshot).ok()?;
+            let model = verify(self.snapshot, &certificate).ok()?;
             if authorize(Stage::Release, (self, target))? !=
                 self.snapshot.scope()
             {

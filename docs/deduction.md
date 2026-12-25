@@ -111,3 +111,33 @@ to the logical snapshot. A plugin needs a trusted or isolated execution
 boundary before seeing data. Logical replay gives no integrity guarantee
 for the sender, no statistical calibration, no causal interpretation and
 no general noninterference guarantee.
+
+## Machine-checked boundary
+
+[Verus](../rust/proofs/knowledge.rs) imports the two executable scalar
+decisions. A step is permitted exactly when the body is available and
+the head is absent. Its negation is the saturation condition. Integer
+port inclusion guarantees membership preservation and a failed inclusion
+has an endpoint counterexample for every inhabited producer interval.
+
+In the abstract model, map each validated tuple to its integer key and
+each rule ID to the clause in the pinned snapshot. Ignore repeated
+clauses for truth and keep their distinct IDs for supports. Map a trace
+to the corresponding sequence of clauses. The checker starts with the
+facts and inserts one fresh head for each step. Induction on the trace
+places every prefix inside every model. The final saturation scan makes
+the replay itself a model. Membership then coincides with positive ground
+entailment. For any forward-closed deletion cone containing removed seeds,
+all unaffected old consequences hold in every new model. Any two
+independently accepted traces over the new database have equal closures.
+
+The proof assumes faithful set operations, dictionary resolution and
+complete enumeration of rules. It does not mechanically verify the Rust
+queue, construction of the cone, support collection, host authority or
+engine termination. A malicious engine can fail to return a certificate.
+An invalid trace denies service. It cannot change an accepted answer.
+The guarded query checks the entire label and sink before engine access,
+includes control labels even on absence, and consults live host authority
+before evaluation and again before returning. The host checks membership
+of the target in its authenticated dictionary and remains responsible for
+publication fencing, cache isolation and confinement of untrusted engines.

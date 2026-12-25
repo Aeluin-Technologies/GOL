@@ -21,4 +21,4 @@ grep -Eq 'verification results:: (2[8-9]|[3-9][0-9]|[1-9][0-9]{2,}) verified, 0 
 
 knowledge="$(dirname "$0")/../proofs/knowledge.rs"
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
-grep -Eq 'verification results:: ([89]|[1-9][0-9]+) verified, 0 errors' "$work/knowledge-report"
+grep -Eq 'verification results:: [1-9][0-9]+ verified, 0 errors' "$work/knowledge-report"

@@ -108,8 +108,8 @@ proof fn surviving_facts(
 {
     let extended = m.union(cone);
     assert(old_facts.subset_of(extended));
-    assert forall |r: Rule| #[trigger] rules.contains(r)
-        implies (r.body.subset_of(extended) ==> extended.contains(r.head)) by {
+    assert forall |r: Rule| #[trigger] rules.contains(r) && r.body.subset_of(extended)
+        implies extended.contains(r.head) by {
         if !cone.contains(r.head) && r.body.subset_of(extended) {
             assert(r.body.disjoint(cone));
             assert(r.body.subset_of(m));
