@@ -1,0 +1,51 @@
+ontology gol.foundation version "1.0.0" {
+    struct Symbol {
+        field moduleName: String;
+        field moduleVersion: String;
+        field localName: String;
+    }
+    struct Identity {
+        field issuer: String;
+        field kind: Symbol;
+        field localId: String;
+    }
+    struct Validity {
+        field startMicros: i64;
+        field endMicros: i64;
+    }
+    invariant NonemptyValidity on Validity { startMicros < endMicros }
+    struct ProducedAt { field micros: i64; }
+    struct RecordedAt { field micros: i64; }
+    struct Timing {
+        field validity: Validity;
+        field produced: ProducedAt;
+        field recorded: RecordedAt;
+    }
+    invariant RecordedAfterProduction on Timing { produced.micros <= recorded.micros }
+
+    entity Individual { key identity: Identity; }
+    entity Quality {
+        key identity: Identity;
+        field bearer: Ref<Individual>;
+    }
+    entity Event {
+        key identity: Identity;
+        field occurrence: Validity;
+    }
+    entity Situation {
+        key identity: Identity;
+        field holds: Validity;
+    }
+    relation Participation {
+        role bearer: Individual [1..1];
+        role setting: Situation [1..1];
+        field roleKind: Symbol;
+        field during: Validity;
+    }
+    relation Association {
+        role source: Individual [1..1];
+        role target: Individual [1..1];
+        field predicate: Symbol;
+        field during: Validity;
+    }
+}

@@ -24,3 +24,7 @@ work=$(mktemp -d "${TEST_TMPDIR:-${TMPDIR:-/tmp}}/gol-proof.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 "$verifier" "$proof" --no-cheating --compile -o "$work/ifc-verified" | tee "$work/report"
 grep -Eq 'verification results:: (3[2-9]|[4-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
+
+knowledge="$(dirname "$0")/../proofs/knowledge.rs"
+"$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
+grep -Eq 'verification results:: [1-9][0-9]+ verified, 0 errors' "$work/knowledge-report"

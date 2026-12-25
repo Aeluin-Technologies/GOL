@@ -272,7 +272,7 @@ jobs:
         if: matrix.task == 'mutations'
         run: |
           cargo install --locked cargo-mutants --version 27.1.0
-          cargo mutants --file rust/src/authorization/kernel.rs --in-place \
+          cargo mutants --file rust/src/authorization/kernel.rs --file rust/src/knowledge_kernel.rs --in-place \
             --timeout 120 -- --lib --test ifc
 
       - name: Upload mutation report
@@ -294,7 +294,7 @@ jobs:
         if: matrix.task == 'fuzz'
         run: |
           mkdir -p fuzz/corpus/parser
-          cp rust/tests/fixtures/*.gol fuzz/corpus/parser/
+          cp rust/tests/fixtures/*.gol std/*.gol fuzz/corpus/parser/
 
       - name: Fuzz parser
         if: matrix.task == 'fuzz'
@@ -307,6 +307,10 @@ jobs:
       - name: Fuzz scoped provenance
         if: matrix.task == 'fuzz'
         run: cargo +"$RUST_NIGHTLY" fuzz run provenance -- -max_total_time=60 -max_len=131072
+
+      - name: Fuzz recursive edits and arbitrary certificates
+        if: matrix.task == 'fuzz'
+        run: cargo +"$RUST_NIGHTLY" fuzz run deduction -- -max_total_time=60 -max_len=194
 
       - name: Verify fuzzing lockfile is unchanged
         if: matrix.task == 'fuzz' && !cancelled()
