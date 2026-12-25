@@ -74,8 +74,13 @@ pub mod authorization;
 pub mod export;
 
 pub mod checked;
+#[cfg(feature = "authorization")]
+pub mod connection;
+pub mod deduction;
 #[cfg(feature = "archive")]
 pub mod instance;
+pub mod knowledge;
+mod knowledge_kernel;
 #[forbid(clippy::missing_safety_doc)]
 pub mod validation;
 

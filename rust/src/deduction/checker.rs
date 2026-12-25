@@ -65,9 +65,13 @@ pub fn verify(
     let mut atoms = snapshot.facts().clone();
     for &step in certificate.steps() {
         let rule = snapshot.rule(step)?;
-        if !rule.body().is_subset(&atoms) || !atoms.insert(rule.head()) {
+        if !crate::knowledge_kernel::follows(
+            rule.body().is_subset(&atoms),
+            atoms.contains(&rule.head()),
+        ) {
             return Err(Error::Proof);
         }
+        atoms.insert(rule.head());
     }
 
     let mut supports = BTreeSet::new();
