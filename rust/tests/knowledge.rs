@@ -40,7 +40,7 @@ fn standard_modules_resolve_as_one_exact_project() -> TestResult {
     let env = Environment::new(&registry);
     let project = analyze_project(&[foundation, measurement, evidence], &env)?;
     assert_eq!(project.modules().len(), 3);
-    for (name, declarations) in [
+    let contracts: [(&str, &[&str]); 3] = [
         (
             "gol.foundation",
             &[
@@ -51,7 +51,7 @@ fn standard_modules_resolve_as_one_exact_project() -> TestResult {
                 "Situation",
                 "Participation",
                 "Association",
-            ][..],
+            ],
         ),
         (
             "gol.measurement",
@@ -62,7 +62,7 @@ fn standard_modules_resolve_as_one_exact_project() -> TestResult {
                 "MeasurementUnit",
                 "Measurement",
                 "Procedure",
-            ][..],
+            ],
         ),
         (
             "gol.evidence",
@@ -76,9 +76,10 @@ fn standard_modules_resolve_as_one_exact_project() -> TestResult {
                 "Statement",
                 "Snapshot",
                 "Model",
-            ][..],
+            ],
         ),
-    ] {
+    ];
+    for (name, declarations) in contracts {
         let module = project
             .modules()
             .get(&name.parse::<OntologyId>()?)
@@ -122,6 +123,13 @@ fn points_include_offsets_but_differences_do_not() -> TestResult {
         Quantity::new(&fahrenheit, Rational::from(32), Magnitude::Point);
     assert_eq!(freezing.convert(&celsius)?.value(), Rational::from(0));
     assert_eq!(freezing.convert(&kelvin)?.value(), Rational::new(5463, 20)?);
+    assert_eq!(freezing.unit().kind(), &symbol("Temperature", 1)?);
+    assert_eq!(
+        freezing.unit().dimension().exponents(),
+        [0, 0, 0, 0, 1, 0, 0]
+    );
+    assert_eq!(freezing.convert(&kelvin)?.value().parts(), (5463, 20));
+    assert_eq!(freezing.magnitude(), Magnitude::Point);
     let difference =
         Quantity::new(&fahrenheit, Rational::from(18), Magnitude::Difference);
     assert_eq!(difference.convert(&celsius)?.value(), Rational::from(10));
@@ -239,6 +247,12 @@ fn recording_cuts_keep_corrections_without_resurrecting_old_support()
     }
     let early = log.snapshot(RecordedAt(2), allow)?;
     assert_eq!(early.records().len(), 2);
+    let observed = early.records().last().ok_or("missing observation")?;
+    assert_eq!(observed.produced(), ProducedAt(0));
+    assert_eq!(observed.recorded(), RecordedAt(2));
+    assert_eq!(observed.validity().bounds(), (ValidAt(5), ValidAt(9)));
+    assert_eq!(observed.attitude(), Attitude::Support);
+    assert_eq!(observed.replaces(), None);
     assert_eq!(early.status(ValidAt(9)), Status::Unknown);
     assert_eq!(early.status(ValidAt(4)), Status::Unknown);
     let later = log.snapshot(RecordedAt(11), allow)?;
@@ -293,5 +307,50 @@ fn invalid_histories_fail_atomically() -> TestResult {
     let complete = log.snapshot(RecordedAt(5), allow)?;
     assert_eq!(complete.records().len(), 4096);
     assert_eq!(complete.status(ValidAt(7)), Status::Refuted);
+    Ok(())
+}
+
+#[test]
+fn conflicting_chains_match_an_independent_last_value_oracle() -> TestResult {
+    let choices = [
+        Attitude::Hypothesis,
+        Attitude::Support,
+        Attitude::Refute,
+        Attitude::Withdraw,
+    ];
+    for first in choices {
+        for second in choices {
+            for third in choices {
+                let mut log = history()?;
+                let a = log.append(row(Attitude::Support, 0, None)?)?;
+                let b = log.append(row(Attitude::Refute, 1, None)?)?;
+                let next_a = log.append(row(first, 2, Some(a))?)?;
+                log.append(row(second, 3, Some(b))?)?;
+                log.append(row(third, 4, Some(next_a))?)?;
+                for (cut, left, right) in [
+                    (1, Attitude::Support, Attitude::Refute),
+                    (2, first, Attitude::Refute),
+                    (3, first, second),
+                    (4, third, second),
+                ] {
+                    let expected = match (left, right) {
+                        (Attitude::Support, Attitude::Refute) |
+                        (Attitude::Refute, Attitude::Support) => {
+                            Status::Conflicting
+                        },
+                        (Attitude::Support, _) | (_, Attitude::Support) => {
+                            Status::Supported
+                        },
+                        (Attitude::Refute, _) | (_, Attitude::Refute) => {
+                            Status::Refuted
+                        },
+                        _ => Status::Unknown,
+                    };
+                    let snapshot = log.snapshot(RecordedAt(cut), allow)?;
+                    assert_eq!(snapshot.status(ValidAt(6)), expected);
+                }
+            }
+        }
+    }
     Ok(())
 }
