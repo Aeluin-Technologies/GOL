@@ -302,38 +302,31 @@ pub(super) fn propagate(
     })
 }
 
+enum FieldType<'a> {
+    Value(&'a TypeRef),
+    Owned(&'a SymbolRef),
+}
+
 fn field_type<'a>(
     project: &'a Project,
     field: &FieldRef,
-) -> Option<&'a TypeRef> {
-    match declaration(project, &field.owner) {
-        Some(Declaration::View(view)) => view
-            .outputs
-            .get(field.name.as_str())
-            .map(|output| &output.result),
-        Some(declaration) => {
-            let fields = match declaration {
-                Declaration::Entity(entity) => &entity.fields,
-                Declaration::Relation(relation) => &relation.fields,
-                Declaration::Struct(record) => &record.fields,
-                _ => return None,
-            };
-            fields.get(field.name.as_str()).and_then(|field| {
-                match &field.kind {
-                    FieldKind::Value(ty) | FieldKind::Key(ty) => Some(ty),
-                    FieldKind::OwnedAttribute { attribute, .. } => {
-                        match self::declaration(project, attribute) {
-                            Some(Declaration::Attribute(attribute)) => {
-                                Some(&attribute.value_type)
-                            },
-                            _ => None,
-                        }
-                    },
-                }
-            })
+) -> Option<FieldType<'a>> {
+    let name = field.name.as_str();
+    let fields = match declaration(project, &field.owner)? {
+        Declaration::View(view) => {
+            return Some(FieldType::Value(&view.outputs.get(name)?.result));
         },
-        None => None,
-    }
+        Declaration::Entity(entity) => &entity.fields,
+        Declaration::Relation(relation) => &relation.fields,
+        Declaration::Struct(record) => &record.fields,
+        _ => return None,
+    };
+    Some(match &fields.get(name)?.kind {
+        FieldKind::Value(ty) | FieldKind::Key(ty) => FieldType::Value(ty),
+        FieldKind::OwnedAttribute { attribute, .. } => {
+            FieldType::Owned(attribute)
+        },
+    })
 }
 
 /// The name is transparent for representation, but its label is a floor.
@@ -343,7 +336,10 @@ fn nominal_floor<'a>(
     reference: &Reference,
 ) -> Option<&'a SymbolRef> {
     let mut ty = match reference {
-        Reference::Field(field) => field_type(project, field)?,
+        Reference::Field(field) => match field_type(project, field)? {
+            FieldType::Owned(attribute) => return Some(attribute),
+            FieldType::Value(ty) => ty,
+        },
         Reference::Symbol(symbol) => match declaration(project, symbol)? {
             Declaration::TypeAlias(alias) => &alias.target,
             Declaration::Attribute(attribute) => &attribute.value_type,
@@ -365,8 +361,14 @@ fn nominal_floor<'a>(
 /// guard. The current decision profile handles named fields, so it must
 /// reject aggregate release until child-level enforcement is available.
 pub(super) fn structured_value(project: &Project, field: &FieldRef) -> bool {
-    let ty = field_type(project, field);
-    let Some(mut ty) = ty else { return false };
+    let mut ty = match field_type(project, field) {
+        Some(FieldType::Value(ty)) => ty,
+        Some(FieldType::Owned(symbol)) => match declaration(project, symbol) {
+            Some(Declaration::Attribute(attribute)) => &attribute.value_type,
+            _ => return true,
+        },
+        None => return false,
+    };
     loop {
         match ty {
             TypeRef::Option(inner) | TypeRef::List { element: inner, .. } => {
