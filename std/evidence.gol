@@ -1,0 +1,66 @@
+ontology gol.evidence version "1.0.0" {
+    import gol.foundation version "1.0.0" as base;
+    import gol.measurement version "1.0.0" as measure;
+
+    entity Model { key symbol: base.Symbol; }
+    entity Snapshot {
+        key identity: base.Identity;
+        field model: Ref<Model>;
+        field cutoff: base.RecordedAt;
+        field factRevision: String;
+    }
+    struct StatementKey {
+        field model: Ref<Model>;
+        field id: u64;
+    }
+    invariant StatementId on StatementKey { id > 0 }
+    entity Statement {
+        key identity: StatementKey;
+        field predicate: base.Symbol;
+        field arguments: List<base.Identity>;
+    }
+    struct Claim {
+        field proposition: Ref<Statement>;
+        field snapshot: Ref<Snapshot>;
+        field timing: base.Timing;
+    }
+    enum Attitude { Support, Refute, Hypothesis, Withdraw }
+    enum Status { Unknown, Supported, Refuted, Conflicting }
+    entity Assertion {
+        key identity: base.Identity;
+        field claim: Claim;
+        field attitude: Attitude;
+        field revision: u32;
+        field replaces: Option<u32>;
+    }
+    invariant RevisionInRange on Assertion { revision > 0 && revision <= 4096 }
+    entity Hypothesis {
+        key identity: base.Identity;
+        field claim: Claim;
+        field protocol: Ref<measure.Procedure>;
+    }
+    entity Proof {
+        key identity: base.Identity;
+        field claim: Claim;
+        field checker: base.Symbol;
+        field certificate: base.Identity;
+    }
+    entity Refutation {
+        key identity: base.Identity;
+        field claim: Claim;
+        field counterexample: Ref<measure.Observation>;
+    }
+    entity Prediction {
+        key identity: base.Identity;
+        field claim: Claim;
+        field forecast: measure.Measurement;
+        field procedure: Ref<measure.Procedure>;
+    }
+    entity Intervention {
+        key identity: base.Identity;
+        field claim: Claim;
+        field affected: Ref<base.Quality>;
+        field assigned: measure.Measurement;
+        field procedure: Ref<measure.Procedure>;
+    }
+}

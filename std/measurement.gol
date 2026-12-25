@@ -1,0 +1,43 @@
+ontology gol.measurement version "1.0.0" {
+    import gol.foundation version "1.0.0" as base;
+
+    struct Dimension {
+        field length: i8;
+        field mass: i8;
+        field time: i8;
+        field current: i8;
+        field temperature: i8;
+        field amount: i8;
+        field luminousIntensity: i8;
+    }
+    struct Rational {
+        field numerator: i64;
+        field denominator: u32;
+    }
+    invariant PositiveDenominator on Rational { denominator > 0 }
+    enum Magnitude { Point, Difference }
+    entity QuantityKind {
+        key symbol: base.Symbol;
+        field dimension: Dimension;
+    }
+    entity MeasurementUnit {
+        key identity: base.Identity;
+        field kind: Ref<QuantityKind>;
+        field scale: Rational;
+        field offset: Rational;
+    }
+    invariant PositiveScale on MeasurementUnit { scale.numerator > 0 }
+    struct Measurement {
+        field coordinate: Rational;
+        field unit: Ref<MeasurementUnit>;
+        field magnitude: Magnitude;
+    }
+    entity Procedure { key symbol: base.Symbol; }
+    entity Observation {
+        key identity: base.Identity;
+        field quality: Ref<base.Quality>;
+        field procedure: Ref<Procedure>;
+        field result: Measurement;
+        field timing: base.Timing;
+    }
+}
