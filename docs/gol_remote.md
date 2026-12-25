@@ -111,6 +111,17 @@ phase-four live SpiceDB, Cedar and IFC gate. The reader enforces tenant scope
 before the gate. Raw data and verified storage metadata stay within backend
 code, including range metrics.
 
+Enable `RemoteStore::with_definition_cache` separately to avoid relinking
+identical Cedar schemas and decoding identical route descriptors on each
+read. The optional cache lives in one tenant and project store. Every open
+still checks the active manifest and creates a new bounded reader. Each
+lookup authenticates the range and checks its record key and kind before
+comparing the complete payload bytes. Policy evaluation, permissions,
+context and IFC run for every request. The additional cache accepts one
+authority up to 256 KiB and at most 128 route payloads up to 4 KiB each
+per pin. These bounds cover input bytes. Parsed trees and live readers
+retaining earlier pins also consume memory. The default keeps it disabled.
+
 The optional batched strategy overlaps independent dependency index paths
 and merges exactly adjacent authenticated ranges. The batch width is at
 most eight. The reader waits to fetch any projected symbol until current

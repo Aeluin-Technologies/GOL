@@ -158,6 +158,7 @@ async fn cold_32_readers_share_one_exact_range() -> Result<(), TestError> {
         cache: Arc::new(Cache::new(0, None)),
         counters: Arc::default(),
         range_flights: Arc::default(),
+        definitions: None,
         options,
     };
     let artifact = Artifact {
