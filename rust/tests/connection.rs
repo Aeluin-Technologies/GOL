@@ -151,3 +151,55 @@ fn empty_answers_and_failed_rechecks_cannot_be_laundered() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn forbidden_use_never_invokes_an_engine() -> TestResult {
+    use galadril_ontology::deduction::{Certificate, Engine, Error};
+    struct Probe(Cell<usize>);
+    impl Engine for Probe {
+        fn derive(&self, snapshot: &Snapshot) -> Result<Certificate, Error> {
+            self.0.set(self.0.get() + 1);
+            Reference.derive(snapshot)
+        }
+    }
+    let engine = Probe(Cell::new(0));
+    let scope = Scope::new([1; 32], [2; 32], 1)?;
+    let snapshot = Snapshot::new(scope, &[Atom(0)], &[])?;
+    let mut restricted = Flow::new(Classification::Public);
+    restricted.purposes = Some(["Review".parse()?].into());
+    let channel = Connection {
+        purpose: "Training".parse()?,
+        destination: "Internal".parse()?,
+    };
+    let allowed = Connection {
+        purpose: "Review".parse()?,
+        destination: "Internal".parse()?,
+    };
+    let mut query = Query {
+        snapshot: &snapshot,
+        partition: &restricted,
+        program: &restricted,
+        control: &restricted,
+        sink: &restricted,
+        connection: &channel,
+    };
+    let fresh = || {
+        Computation::from_inputs(
+            Clearance::new(Classification::Restricted),
+            Flow::new(Classification::Public),
+        )
+    };
+    assert!(
+        query
+            .answer(&mut fresh()?, Atom(0), &engine, |_, _| Some(scope))
+            .is_err()
+    );
+    assert_eq!(engine.0.get(), 0);
+    query.connection = &allowed;
+    assert_eq!(
+        query.answer(&mut fresh()?, Atom(0), &engine, |_, _| Some(scope)),
+        Ok(Answer::Derived)
+    );
+    assert_eq!(engine.0.get(), 1);
+    Ok(())
+}
