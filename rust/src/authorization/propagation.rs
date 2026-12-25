@@ -36,6 +36,33 @@ pub(super) fn propagate(
     project: &Project,
     environment: &SecurityEnvironment,
 ) -> Result<Propagation, Issue> {
+    let mut result = declared_floors(project, environment)?;
+    apply_policy_floors(project, environment, &mut result.flows)?;
+    let mut dependents = Dependents::new();
+    field_edges(
+        project,
+        &result.flows,
+        &mut dependents,
+        &mut result.prerequisites,
+    );
+    expression_edges(
+        project,
+        &result.flows,
+        &mut dependents,
+        &mut result.prerequisites,
+    );
+    action_edges(project, &mut dependents, &mut result.prerequisites);
+    propagate_labels(&mut result.flows, &dependents);
+    Ok(result)
+}
+
+type Flows = BTreeMap<Reference, Flow>;
+type Dependents = BTreeMap<Reference, BTreeSet<Reference>>;
+
+fn declared_floors(
+    project: &Project,
+    environment: &SecurityEnvironment,
+) -> Result<Propagation, Issue> {
     let mut flows = BTreeMap::new();
     let mut derived = BTreeSet::new();
     for reference in project.symbols().keys() {
@@ -84,6 +111,18 @@ pub(super) fn propagate(
         }
     }
 
+    Ok(Propagation {
+        flows,
+        derived,
+        prerequisites: Edges::new(),
+    })
+}
+
+fn apply_policy_floors(
+    project: &Project,
+    environment: &SecurityEnvironment,
+    flows: &mut Flows,
+) -> Result<(), Issue> {
     for (target, security) in project.security() {
         if let Some(label) = &security.label {
             let Some(Declaration::IfcLabel(definition)) =
@@ -130,21 +169,24 @@ pub(super) fn propagate(
         *current = current.join(floor);
     }
 
-    let mut dependents = BTreeMap::<Reference, BTreeSet<Reference>>::new();
-    let mut prerequisites = Edges::new();
+    Ok(())
+}
+
+fn field_edges(
+    project: &Project,
+    flows: &Flows,
+    dependents: &mut Dependents,
+    prerequisites: &mut Edges,
+) {
     for reference in flows.keys() {
         if let Some(symbol) = nominal_floor(project, reference) {
             let input = Reference::Symbol(symbol.clone());
             if flows.contains_key(&input) {
-                edge(&mut dependents, input, reference.clone());
+                edge(dependents, input, reference.clone());
             }
         }
         if let Reference::Field(field) = reference {
-            edge(
-                &mut dependents,
-                field.owner.clone().into(),
-                reference.clone(),
-            );
+            edge(dependents, field.owner.clone().into(), reference.clone());
             if matches!(
                 declaration(project, &field.owner),
                 Some(Declaration::View(_))
@@ -152,7 +194,7 @@ pub(super) fn propagate(
                 // A filter can leak through the existence of any projected
                 // field, so every field inherits the view-wide inputs.
                 requires(
-                    &mut prerequisites,
+                    prerequisites,
                     reference.clone(),
                     Operation::Read,
                     field.owner.clone().into(),
@@ -161,7 +203,14 @@ pub(super) fn propagate(
             }
         }
     }
+}
 
+fn expression_edges(
+    project: &Project,
+    flows: &Flows,
+    dependents: &mut Dependents,
+    prerequisites: &mut Edges,
+) {
     for dependency in project.dependencies() {
         if dependency.kind != DependencyKind::Expression {
             continue;
@@ -176,9 +225,9 @@ pub(super) fn propagate(
             Some(Declaration::Derive(derive)) => {
                 let target = Reference::Field(derive.target.clone());
                 if input != &target {
-                    edge(&mut dependents, input.clone(), target.clone());
+                    edge(dependents, input.clone(), target.clone());
                     requires(
-                        &mut prerequisites,
+                        prerequisites,
                         target,
                         Operation::Read,
                         input.clone(),
@@ -188,9 +237,9 @@ pub(super) fn propagate(
             },
             Some(Declaration::View(_)) => {
                 let target = dependency.owner.clone().into();
-                edge(&mut dependents, input.clone(), target);
+                edge(dependents, input.clone(), target);
                 requires(
-                    &mut prerequisites,
+                    prerequisites,
                     dependency.owner.clone().into(),
                     Operation::Read,
                     input.clone(),
@@ -201,7 +250,13 @@ pub(super) fn propagate(
             _ => {},
         }
     }
+}
 
+fn action_edges(
+    project: &Project,
+    dependents: &mut Dependents,
+    prerequisites: &mut Edges,
+) {
     for reference in project.symbols().keys() {
         if let Some(Declaration::Action(action)) =
             declaration(project, reference)
@@ -253,7 +308,7 @@ pub(super) fn propagate(
                 }
                 if let Effect::Write(target) = effect {
                     requires(
-                        &mut prerequisites,
+                        prerequisites,
                         reference.clone().into(),
                         Operation::Execute,
                         target.clone(),
@@ -262,9 +317,9 @@ pub(super) fn propagate(
                 }
             }
             for input in observations {
-                edge(&mut dependents, input.clone(), reference.clone().into());
+                edge(dependents, input.clone(), reference.clone().into());
                 requires(
-                    &mut prerequisites,
+                    prerequisites,
                     reference.clone().into(),
                     Operation::Execute,
                     input,
@@ -273,7 +328,9 @@ pub(super) fn propagate(
             }
         }
     }
+}
 
+fn propagate_labels(flows: &mut Flows, dependents: &Dependents) {
     // Each update raises confidentiality or narrows a finite release set.
     // Scheduling only affected nodes handles dependency cycles without
     // repeatedly scanning unrelated ontologies.
@@ -295,11 +352,6 @@ pub(super) fn propagate(
             }
         }
     }
-    Ok(Propagation {
-        flows,
-        prerequisites,
-        derived,
-    })
 }
 
 enum FieldType<'a> {
