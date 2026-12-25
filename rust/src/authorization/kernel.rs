@@ -80,6 +80,7 @@ pub(crate) fn new_state(current: u8, maximum: u8) -> Option<State> {
     old(state).poisoned ==> final(state).poisoned,
     result == (!old(state).poisoned && dimensions && old(state).current <= old(state).maximum && data <= old(state).maximum),
     result ==> final(state).current >= data && !final(state).poisoned,
+    result ==> (final(state).current == old(state).current || final(state).current == data),
     !result ==> final(state).poisoned && final(state).current == old(state).current,
 ))]
 pub(crate) fn observe_state(
