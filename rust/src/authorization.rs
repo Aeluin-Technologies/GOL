@@ -23,7 +23,9 @@ mod compiler;
 #[cfg(feature = "parser")]
 mod copies;
 #[cfg(feature = "parser")]
-pub use copies::{CanonicalScalar, FieldCopy, Scalar};
+pub use copies::FieldCopy;
+mod scalar;
+pub use scalar::{CanonicalScalar, Scalar};
 #[cfg(feature = "parser")]
 mod environment;
 #[cfg(feature = "parser")]

@@ -133,6 +133,12 @@ pub(super) fn propagate(
     let mut dependents = BTreeMap::<Reference, BTreeSet<Reference>>::new();
     let mut prerequisites = Edges::new();
     for reference in flows.keys() {
+        if let Some(symbol) = nominal_floor(project, reference) {
+            let input = Reference::Symbol(symbol.clone());
+            if flows.contains_key(&input) {
+                edge(&mut dependents, input, reference.clone());
+            }
+        }
         if let Reference::Field(field) = reference {
             edge(
                 &mut dependents,
@@ -296,11 +302,11 @@ pub(super) fn propagate(
     })
 }
 
-/// A whole structured value could contain a member with its own label or
-/// guard. The current decision profile handles named fields, so it must
-/// reject aggregate release until child-level enforcement is available.
-pub(super) fn structured_value(project: &Project, field: &FieldRef) -> bool {
-    let ty = match declaration(project, &field.owner) {
+fn field_type<'a>(
+    project: &'a Project,
+    field: &FieldRef,
+) -> Option<&'a TypeRef> {
+    match declaration(project, &field.owner) {
         Some(Declaration::View(view)) => view
             .outputs
             .get(field.name.as_str())
@@ -310,7 +316,7 @@ pub(super) fn structured_value(project: &Project, field: &FieldRef) -> bool {
                 Declaration::Entity(entity) => &entity.fields,
                 Declaration::Relation(relation) => &relation.fields,
                 Declaration::Struct(record) => &record.fields,
-                _ => return false,
+                _ => return None,
             };
             fields.get(field.name.as_str()).and_then(|field| {
                 match &field.kind {
@@ -327,7 +333,39 @@ pub(super) fn structured_value(project: &Project, field: &FieldRef) -> bool {
             })
         },
         None => None,
+    }
+}
+
+/// The name is transparent for representation, but its label is a floor.
+/// Each alias contributes one edge so long chains share the worklist.
+fn nominal_floor<'a>(
+    project: &'a Project,
+    reference: &Reference,
+) -> Option<&'a SymbolRef> {
+    let mut ty = match reference {
+        Reference::Field(field) => field_type(project, field)?,
+        Reference::Symbol(symbol) => match declaration(project, symbol)? {
+            Declaration::TypeAlias(alias) => &alias.target,
+            Declaration::Attribute(attribute) => &attribute.value_type,
+            _ => return None,
+        },
     };
+    loop {
+        match ty {
+            TypeRef::Option(inner) | TypeRef::List { element: inner, .. } => {
+                ty = inner
+            },
+            TypeRef::Named(symbol) => return Some(symbol),
+            _ => return None,
+        }
+    }
+}
+
+/// A whole structured value could contain a member with its own label or
+/// guard. The current decision profile handles named fields, so it must
+/// reject aggregate release until child-level enforcement is available.
+pub(super) fn structured_value(project: &Project, field: &FieldRef) -> bool {
+    let ty = field_type(project, field);
     let Some(mut ty) = ty else { return false };
     loop {
         match ty {

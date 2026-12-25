@@ -81,12 +81,14 @@ The [refinement argument](proof-model.md) maps the Rust labels to the
 product order. The executable kernel proves numeric bounds, read clearance,
 monotone state, sticky failure, the conjunction of compartment and release
 checks, resource binding and no-write-down. The deterministic writer lemma
-proves an equivalence, including permission for low inputs under a high
-ceiling. Resource predicates require owner, tenant and revision evidence at
+proves an equivalence. The read-then-release lemma establishes exact
+permissivity from initialization, including low inputs under a high ceiling. Resource predicates require owner, tenant and revision evidence at
 both primary and related checks. Only the host can establish authenticity,
 complete collection, current revision and decision freshness.
 
-The set model proves partial order, least upper and greatest lower bounds,
+The set model uses ISet for arbitrary label families and name universes.
+It proves partial order, least upper and greatest lower bounds (including
+empty families), retention of actual branches under alternative proofs,
 absorption for redundant observations, purpose and destination preservation,
 union of obligations, revocation and exact expansion given faithful vector
 interning. The insertion and extension lemmas cover fresh and equal nodes. Scoped map updates preserve foreign entries. Appending a verified page preserves the original prefix, conditional on exact page identity. The Rust
@@ -100,7 +102,7 @@ or verify SpiceDB, Cedar or FlatBuffers. The design follows the distinction
 between clearance and current labels in [LIO](https://arxiv.org/abs/1207.1457)
 and uses [official executable Verus specifications](https://verus-lang.github.io/verus/guide/).
 
-## Production integration audit
+## Historical production integration audit before extraction
 
 The audited checkout has no authoritative binding between published GOLC
 contracts, deployed business properties and authenticated IAM clearances.
