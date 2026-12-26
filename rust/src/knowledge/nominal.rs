@@ -14,10 +14,10 @@ use crate::{
 const MAX_POLICY_NAMES: usize = 512;
 const MAX_NAME_BYTES: usize = 128;
 
-struct MetadataBudget(usize);
+pub(super) struct MetadataBudget(usize);
 
 impl MetadataBudget {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self(MAX_POLICY_NAMES)
     }
 
@@ -35,7 +35,7 @@ impl MetadataBudget {
         Ok(())
     }
 
-    fn flow(&mut self, flow: &Flow) -> Result<(), Error> {
+    pub(super) fn flow(&mut self, flow: &Flow) -> Result<(), Error> {
         self.charge(&flow.compartments)?;
         for names in flow.destinations.iter().chain(&flow.purposes) {
             self.charge(names)?;
