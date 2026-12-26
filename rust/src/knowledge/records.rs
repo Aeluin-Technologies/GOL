@@ -16,17 +16,20 @@ use super::{
 use crate::instance::InstanceBody;
 use crate::{ModuleVersion, QualifiedName, SymbolRef};
 
-struct Fields<'a>(&'a InstanceBody);
+pub(super) struct Fields<'a>(&'a InstanceBody);
 
 impl<'a> Fields<'a> {
-    fn new(body: &'a InstanceBody, count: usize) -> Result<Self, Unavailable> {
+    pub(super) fn new(
+        body: &'a InstanceBody,
+        count: usize,
+    ) -> Result<Self, Unavailable> {
         if !body.roles.is_empty() || body.fields.len() != count {
             return Err(Unavailable);
         }
         Ok(Self(body))
     }
 
-    fn text(&self, key: &str) -> Result<&'a str, Unavailable> {
+    pub(super) fn text(&self, key: &str) -> Result<&'a str, Unavailable> {
         self.0
             .fields
             .get(key)
@@ -47,7 +50,7 @@ impl<'a> Fields<'a> {
         Ok(value)
     }
 
-    fn symbol(
+    pub(super) fn symbol(
         &self,
         module: &str,
         version: &str,
