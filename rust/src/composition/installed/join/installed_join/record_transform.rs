@@ -509,3 +509,56 @@ fn foreign_empty_snapshot_needs_fresh_cut_and_manifest_authority() -> TestResult
     assert_eq!(fresh.batch().records().len(), 0);
     Ok(())
 }
+
+#[test]
+fn foreign_spare_capacity_never_reaches_decisions_or_retained_batch()
+-> TestResult {
+    let schema = report_schema()?;
+    let installed = install(&schema, &[LEFT, RIGHT, JOIN])?;
+    let join = join()?;
+    let inputs = inputs(&join)?;
+    let joined = join.evaluate(
+        &installed,
+        &schema,
+        &inputs,
+        &mut context()?,
+        |_, _, _, _| true,
+    )?;
+    let approved = report()?;
+    let history = Requirements::default();
+    let owner = invocation(&approved, &joined, &history);
+    let mut candidate = proposal(&approved, &joined, &schema)?;
+    candidate.transform.fields.reserve(64);
+    candidate.origins.reserve(512);
+    candidate.records.reserve(512);
+    candidate
+        .records
+        .first_mut()
+        .ok_or("row")?
+        .reserve(MAX_PAYLOAD_BYTES);
+    candidate.origins.first_mut().ok_or("row")?.reserve(1024);
+    let mut calls = 0;
+    let result = owner.verify(
+        candidate,
+        &schema,
+        &mut context()?,
+        |_, normalized, _| {
+            calls += 1;
+            normalized.transform.fields.len() ==
+                normalized.transform.fields.capacity() &&
+                normalized.origins.len() == normalized.origins.capacity() &&
+                normalized.records.len() == normalized.records.capacity() &&
+                normalized
+                    .origins
+                    .iter()
+                    .all(|ids| ids.len() == ids.capacity()) &&
+                normalized
+                    .records
+                    .iter()
+                    .all(|bytes| bytes.len() == bytes.capacity())
+        },
+    )?;
+    assert_eq!(calls, 2);
+    assert_eq!(result.batch().records().len(), 9);
+    Ok(())
+}
