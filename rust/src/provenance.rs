@@ -143,6 +143,26 @@ impl Manifest {
         })
     }
 
+    /// Authenticates borrowed segments without buffering or releasing a
+    /// prefix. Invoke the fallible budget and authority gate immediately
+    /// before hashing each page, stopping on its first refusal.
+    pub(crate) fn matches_payload<E>(
+        &self,
+        bytes: &[u8],
+        mut before_page: impl FnMut() -> Result<(), E>,
+    ) -> Result<bool, E> {
+        if usize::try_from(self.length) != Ok(bytes.len()) {
+            return Ok(false);
+        }
+        for (page, id) in bytes.chunks(PAGE).zip(&self.ids) {
+            before_page()?;
+            if self.scope.page(page) != *id {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Starts a private reconstruction. No prefix is exposed.
     #[must_use]
     pub fn reader(&self) -> Reader<'_> {
