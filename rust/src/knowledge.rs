@@ -10,6 +10,8 @@ mod measurement;
 mod protected;
 #[cfg(feature = "archive")]
 mod records;
+#[cfg(feature = "archive")]
+mod science;
 pub use foundation::{
     Event, Identity, Individual, Participation, Quality, Situation,
 };
@@ -25,6 +27,8 @@ pub use measurement::{
 pub use protected::{Dependency, Gate, Partition, Reviewed, SecuredHistory};
 #[cfg(feature = "archive")]
 pub use records::{ObservationRecord, Revision, UnitDefinition};
+#[cfg(feature = "archive")]
+pub use science::{ResultKind, ScientificContract};
 
 /// Returns the canonical source modules shipped with this compiler.
 ///
@@ -54,3 +58,18 @@ pub fn standard_sources() -> [crate::syntax::Source<'static>; 4] {
         },
     ]
 }
+
+/// Opt-in scientific contract declarations, separate from the four v1
+/// modules. Authenticate these exact bytes with the admitted definition.
+/// Importing the vocabulary enables no archive or inference capability.
+#[cfg(feature = "parser")]
+#[must_use]
+pub fn scientific_sources() -> [crate::syntax::Source<'static>; 1] {
+    [crate::syntax::Source {
+        name: "std/science.gol",
+        text: include_str!("knowledge/standard/science.gol"),
+    }]
+}
+
+#[cfg(all(test, feature = "archive"))]
+mod scientific_contract;

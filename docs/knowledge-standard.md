@@ -245,3 +245,24 @@ OWL-Time, PROV-O and QUDT motivate these distinctions. This profile embeds
 none of their terms and asserts no automatic vocabulary equivalence. Future
 extensions need versioned mappings, proofs of preservation across conversions
 and test cases for unknown units, incomplete histories and access revocation.
+
+## Optional scientific result contracts
+
+The four modules returned by `knowledge::standard_sources()` stay unchanged.
+With `parser`, append `knowledge::scientific_sources()` to the project inputs
+and pin the exact bytes of [gol.science 1.0.0](../std/science.gol) in the
+publication manifest. A consumer can then import `gol.science version "1.0.0"`
+and refer to its `ResultContract` entity.
+
+With `archive`, including builds without the parser, use
+`knowledge::ScientificContract::decode` on an authorized, validated instance
+of that exact declaration. It checks ten string fields of 1–256 bytes and
+rejects roles, missing or additional fields, invalid symbol references and
+unknown result kinds. The three symbol references independently identify
+the contract, its subject and its nominal payload. For example, an association
+and a probability may share a score type while retaining different kinds.
+
+The host authenticates the definition and resolves the pinned references.
+It retains the original instance, document links, field assertions and
+access restrictions. Decoding the declaration does not validate an external
+run, establish a deduction, admit a payload or authorize disclosure.
