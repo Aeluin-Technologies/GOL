@@ -173,6 +173,25 @@ mod transition_tests {
     use super::*;
 
     #[test]
+    fn delta_owner_requires_the_first_arrival_at_this_round() {
+        for position in 0..4 {
+            for pivot in 0..4 {
+                for round in [0, 1, 2, usize::MAX] {
+                    for depth in [0, 1, 2, 3, usize::MAX] {
+                        let eligible = depth <= round &&
+                            (position >= pivot || depth != round) &&
+                            (position != pivot || depth == round);
+                        assert_eq!(
+                            delta_member(position, pivot, depth, round),
+                            eligible
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_strict_topological_progress_is_admitted() {
         for source in [0, 1, 2, usize::MAX] {
             for target in [0, 1, 2, usize::MAX] {
