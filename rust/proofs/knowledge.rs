@@ -803,4 +803,137 @@ proof fn sink_authority(
 {
     path_obligations(edge,policy,path);
 }
+// Distinguish source alternatives even if their logical clauses coincide.
+struct Support {
+    id: nat,
+    clause: Rule,
+}
+
+struct Ranks {
+    depth: spec_fn(int) -> nat,
+    witness: spec_fn(int) -> nat,
+}
+
+spec fn at_most(x: nat, id: nat, y: nat, other: nat) -> bool {
+    x < y || (x == y && id <= other)
+}
+
+spec fn canonical(
+    base: ISet<int>, known: ISet<int>, enabled: ISet<Support>, rank: Ranks,
+) -> bool {
+    // All supports have nonempty bodies. The existential premise in
+    // the last condition may be taken to be a maximum-depth premise.
+    &&& forall |a:int| #[trigger] base.contains(a)
+        ==> (rank.depth)(a) == 0 && (rank.witness)(a) == 0
+    &&& forall |a:int| #[trigger] known.contains(a) && !base.contains(a)
+        ==> (exists |s:Support| #[trigger] enabled.contains(s)
+            && s.clause.head == a && s.id == (rank.witness)(a)
+            && s.clause.body.subset_of(known)
+            && forall |p:int| #[trigger] s.clause.body.contains(p)
+                ==> (rank.depth)(p) < (rank.depth)(a))
+    &&& forall |s:Support| #[trigger] enabled.contains(s)
+        ==> (exists |p:int| #[trigger] s.clause.body.contains(p)
+            && at_most((rank.depth)(s.clause.head),(rank.witness)(s.clause.head),
+                (rank.depth)(p) + 1,s.id))
+}
+
+proof fn compare_rank(
+    base: ISet<int>, known: ISet<int>, enabled: ISet<Support>,
+    left: Ranks, right: Ranks, a: int,
+)
+    requires canonical(base,known,enabled,left), canonical(base,known,enabled,right),
+        known.contains(a),
+    ensures at_most((left.depth)(a),(left.witness)(a),(right.depth)(a),(right.witness)(a)),
+    decreases (right.depth)(a)
+{
+    if !base.contains(a) {
+        let s = choose |s:Support| #[trigger] enabled.contains(s)
+            && s.clause.head == a && s.id == (right.witness)(a)
+            && s.clause.body.subset_of(known)
+            && forall |p:int| #[trigger] s.clause.body.contains(p)
+                ==> (right.depth)(p) < (right.depth)(a);
+        let p = choose |p:int| #[trigger] s.clause.body.contains(p)
+            && at_most((left.depth)(s.clause.head),(left.witness)(s.clause.head),
+                (left.depth)(p) + 1,s.id);
+        assert(known.contains(p));
+        assert((right.depth)(p) < (right.depth)(a));
+        compare_rank(base,known,enabled,left,right,p);
+        assert((left.depth)(p) <= (right.depth)(p));
+    }
+}
+
+// This is uniqueness among accepted rankings. Byte-level canonicality,
+// identity and extraction of the complete support set are separate checks.
+proof fn unique_rank(
+    base: ISet<int>, known: ISet<int>, enabled: ISet<Support>,
+    left: Ranks, right: Ranks, a: int,
+)
+    requires canonical(base,known,enabled,left), canonical(base,known,enabled,right),
+        known.contains(a),
+    ensures (left.depth)(a) == (right.depth)(a),
+        (left.witness)(a) == (right.witness)(a),
+{
+    compare_rank(base,known,enabled,left,right,a);
+    compare_rank(base,known,enabled,right,left,a);
+}
+
+// A revision number is a one-based position in one authorized history.
+// The recording cut is supplied as its authenticated prefix length.
+struct Row {
+    from: int,
+    until: int,
+    replaces: nat,
+}
+
+spec fn active(rows: Seq<Row>, cut: int, revision: int, instant: int) -> bool {
+    0 < revision <= cut <= rows.len() &&
+    rows[revision-1].from <= instant < rows[revision-1].until &&
+    forall |i:int| 0 <= i < cut ==> #[trigger] rows[i].replaces != revision
+}
+
+proof fn no_resurrection(rows: Seq<Row>, replacement: int, cut: int, instant: int)
+    requires 0 < replacement <= cut <= rows.len(),
+        0 < rows[replacement-1].replaces < replacement,
+    ensures !active(rows,cut,rows[replacement-1].replaces as int,instant),
+{
+    let old = rows[replacement-1].replaces as int;
+    if active(rows,cut,old,instant) {
+        assert(rows[replacement-1].replaces != old);
+    }
+}
+
+proof fn historical_stability(
+    rows: Seq<Row>, next: Row, cut:int, revision: int, instant: int,
+)
+    requires 0 <= cut <= rows.len(),
+    ensures active(rows,cut,revision,instant) == active(rows.push(next),cut,revision,instant),
+{
+    let later = rows.push(next);
+    if active(rows,cut,revision,instant) {
+        assert forall |i:int| 0 <= i < cut implies #[trigger] later[i].replaces != revision by {
+            assert(rows[i].replaces != revision);
+        }
+    }
+    if active(later,cut,revision,instant) {
+        assert forall |i:int| 0 <= i < cut implies #[trigger] rows[i].replaces != revision by {
+            assert(later[i].replaces != revision);
+        }
+    }
+}
+
+// Write the two positive scales and both offsets over a common positive
+// denominator, cancelling it on both sides. A difference uses zero offsets.
+// Mathematical integers describe the result of successful exact reductions.
+proof fn affine_coordinates(n:int, d:int, a:int, b:int, c:int, e:int)
+    requires d > 0, a > 0, c > 0,
+    ensures d * c > 0,
+        (a*n + b*d) * (d*c) == (c*(a*n + (b-e)*d) + e*(d*c)) * d,
+        (c*(a*n + (b-e)*d) + (e-b)*(d*c)) * d == n*(d*c*a),
+{
+    assert(d*c > 0) by (nonlinear_arith) requires d > 0, c > 0;
+    assert((a*n + b*d) * (d*c) == (c*(a*n + (b-e)*d) + e*(d*c)) * d)
+        by (nonlinear_arith);
+    assert((c*(a*n + (b-e)*d) + (e-b)*(d*c)) * d == n*(d*c*a))
+        by (nonlinear_arith);
+}
 } // verus!
