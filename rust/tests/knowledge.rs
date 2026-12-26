@@ -460,3 +460,440 @@ fn dictionary_covers_every_premise_and_head_at_the_pinned_program()
     }
     Ok(())
 }
+
+#[cfg(feature = "parser")]
+#[test]
+fn applications_import_the_packaged_operational_profile() -> TestResult {
+    use galadril_ontology::knowledge::standard_sources;
+    use galadril_ontology::semantic::{Environment, analyze_project};
+    use galadril_ontology::syntax::{parse_source, parse_sources};
+    use galadril_ontology::{ExternalTypeRegistry, OntologyId};
+    let mut modules =
+        parse_sources(standard_sources()).collect::<Result<Vec<_>, _>>()?;
+    modules.push(parse_source(
+        "weather.gol",
+        r#"
+        ontology example.weather version "1.0.0" {
+            import gol.operations version "1.0.0" as ops;
+            entity Bulletin {
+                key number: u64;
+                field basis: Ref<ops.ObservationRecord>;
+                field assertion: Ref<ops.EvidenceRevision>;
+            }
+        }
+    "#,
+    )?);
+    let registry = ExternalTypeRegistry::default();
+    let project = analyze_project(&modules, &Environment::new(&registry))?;
+    assert_eq!(project.modules().len(), 5);
+    let operations = project
+        .modules()
+        .get(&"gol.operations".parse::<OntologyId>()?)
+        .ok_or("missing operations")?;
+    for name in [
+        "UnitDefinition",
+        "ObservationRecord",
+        "EvidenceRevision",
+        "Assess",
+        "Convert",
+    ] {
+        assert!(operations.declarations().get(name).is_some());
+    }
+    Ok(())
+}
+
+#[test]
+fn roles_are_scoped_by_situation_and_never_rename_their_bearer() -> TestResult
+{
+    use galadril_ontology::knowledge::{
+        Event, Identity, Individual, Participation, Quality, Situation,
+    };
+    let id = |kind, local| -> Result<Identity, Box<dyn Error>> {
+        Ok(Identity::new(
+            "source.one".parse()?,
+            symbol(kind, 1)?,
+            local,
+        )?)
+    };
+    assert!(id("Person", "").is_err());
+    assert!(id("Person", " x").is_err());
+    assert_ne!(id("Person", "x")?, id("Context", "x")?);
+    let bearer = Individual::new(id("Person", "a")?);
+    let whole = Interval::new(ValidAt(0), ValidAt(20))?;
+    let situation = Situation::new(id("Context", "b")?, whole);
+    let first = Interval::new(ValidAt(1), ValidAt(10))?;
+    let next = Interval::new(ValidAt(10), ValidAt(20))?;
+    let learner =
+        Participation::new(&bearer, &situation, symbol("Student", 1)?, first)?;
+    let mentor =
+        Participation::new(&bearer, &situation, symbol("Teacher", 1)?, next)?;
+    assert_eq!(learner.bearer(), mentor.bearer());
+    assert!(!learner.active(ValidAt(10)));
+    assert!(mentor.active(ValidAt(10)));
+    assert_eq!(learner.setting().identity(), situation.identity());
+    assert_ne!(learner.role(), mentor.role());
+    let outside = Interval::new(ValidAt(-1), ValidAt(8))?;
+    assert!(
+        Participation::new(
+            &bearer,
+            &situation,
+            symbol("Student", 1)?,
+            outside
+        )
+        .is_err()
+    );
+    assert_eq!(whole.intersection(next), Some(next));
+    assert_eq!(next.intersection(first), None);
+    let event = Event::new(id("Occurrence", "c")?, outside);
+    assert_eq!(
+        event.occurrence().intersection(first),
+        Some(Interval::new(ValidAt(1), ValidAt(8))?)
+    );
+    let quality =
+        Quality::new(id("Property", "d")?, &bearer, symbol("Temperature", 1)?);
+    assert_eq!(quality.bearer().identity(), bearer.identity());
+    Ok(())
+}
+
+#[test]
+fn exact_recording_cuts_disambiguate_tied_corrections() -> TestResult {
+    use galadril_ontology::knowledge::Cut;
+    let mut h = history()?;
+    let initial = h.append(row(Attitude::Support, 2, None)?)?;
+    let removed = h.append(row(Attitude::Withdraw, 2, Some(initial))?)?;
+    h.append(row(Attitude::Hypothesis, 2, Some(removed))?)?;
+    h.append(row(Attitude::Refute, 3, None)?)?;
+    for (revision, status, hypotheses) in [
+        (1, Status::Supported, 0),
+        (2, Status::Unknown, 0),
+        (3, Status::Unknown, 1),
+    ] {
+        let cut = Cut::through(
+            RecordedAt(2),
+            NonZeroU32::new(revision).ok_or("nonzero")?,
+        );
+        let snap = h.snapshot_at(cut, |_, expected| {
+            assert_eq!(expected, cut);
+            Ok(())
+        })?;
+        let assessment = snap.assessment(ValidAt(5));
+        assert_eq!(assessment.status(), status);
+        assert_eq!(assessment.hypotheses().len(), hypotheses);
+        assert_eq!(snap.records().len(), usize::try_from(revision)?);
+    }
+    let invalid =
+        Cut::through(RecordedAt(2), NonZeroU32::new(4).ok_or("nonzero")?);
+    assert!(h.snapshot_at(invalid, |_, _| Ok(())).is_err());
+    let shifted = Cut::through(RecordedAt(3), initial);
+    assert!(h.snapshot_at(shifted, |_, _| Ok(())).is_err());
+    assert!(
+        h.snapshot_at(Cut::at(RecordedAt(1)), |_, _| Err(Unavailable))
+            .is_err()
+    );
+    let current = h.snapshot(RecordedAt(3), allow)?.assessment(ValidAt(6));
+    assert!(current.supports().is_empty());
+    assert_eq!(current.refutations().len(), 1);
+    assert_eq!(current.hypotheses().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn every_half_open_intersection_matches_pointwise_membership() -> TestResult {
+    for lo in -3..3 {
+        for hi in lo + 1..=3 {
+            let a = Interval::new(ValidAt(lo), ValidAt(hi))?;
+            for start in -3..3 {
+                for end in start + 1..=3 {
+                    let b = Interval::new(ValidAt(start), ValidAt(end))?;
+                    let overlap = a.intersection(b);
+                    assert_eq!(overlap, b.intersection(a));
+                    assert_eq!(a.encloses(b), overlap == Some(b));
+                    for time in -4..=4 {
+                        let t = ValidAt(time);
+                        assert_eq!(
+                            overlap.is_some_and(|v| v.contains(t)),
+                            a.contains(t) && b.contains(t)
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn catalog_rejects_redefinitions_and_kind_dimension_drift() -> TestResult {
+    use galadril_ontology::knowledge::Catalog;
+    let m = symbol("Metre", 1)?;
+    let cm = symbol("Centimetre", 1)?;
+    let dim = Dimension::new([1, 0, 0, 0, 0, 0, 0]);
+    let unit = Unit::new(symbol("Length", 1)?, dim, 1.into(), 0.into())?;
+    let sub = Unit::new(
+        symbol("Length", 1)?,
+        dim,
+        Rational::new(1, 100)?,
+        0.into(),
+    )?;
+    let bad = Unit::new(
+        symbol("Length", 1)?,
+        Dimension::new([0; 7]),
+        1.into(),
+        0.into(),
+    )?;
+    assert!(
+        Catalog::new([(m.clone(), unit.clone()), (m.clone(), unit.clone())])
+            .is_err()
+    );
+    assert!(
+        Catalog::new([(m.clone(), unit.clone()), (cm.clone(), bad)]).is_err()
+    );
+    let catalog = Catalog::new([(m.clone(), unit), (cm.clone(), sub)])?;
+    assert!(catalog.resolve(&symbol("Metre", 2)?).is_err());
+    let q =
+        Quantity::new(catalog.resolve(&m)?, 1.into(), Magnitude::Difference);
+    assert_eq!(q.convert(catalog.resolve(&cm)?)?.value(), 100.into());
+    Ok(())
+}
+
+#[cfg(feature = "authorization")]
+mod protected {
+    use galadril_ontology::Classification;
+    use galadril_ontology::authorization::{Clearance, Computation, Flow};
+    use galadril_ontology::connection::{Connection, Stage};
+    use galadril_ontology::knowledge::{
+        Basis, Cut, Dependency, Gate, Partition, SecuredHistory,
+    };
+
+    use super::*;
+
+    fn context() -> Result<Computation, Box<dyn Error>> {
+        Ok(Computation::from_inputs(
+            Clearance::new(Classification::Restricted),
+            Flow::new(Classification::Public),
+        )?)
+    }
+
+    #[test]
+    fn retractions_never_drop_obligations_and_stale_grants_poison()
+    -> TestResult {
+        let partition = Partition::new([1; 32], [2; 32])?;
+        let other = Partition::new([2; 32], [2; 32])?;
+        let public = Flow::new(Classification::Public);
+        let secret = Flow::new(Classification::Restricted);
+        let source =
+            |key| Dependency::new(partition, [key; 32], public.clone());
+        let route = Connection {
+            purpose: "Review".parse()?,
+            destination: "Internal".parse()?,
+        };
+        let request = source(4)?;
+        let gate = Gate {
+            control: &request,
+            sink: &secret,
+            route: &route,
+        };
+        let mut history = SecuredHistory::new(
+            Statement::new(symbol("Model", 1)?, NonZeroU64::MIN),
+            source(1)?,
+        );
+        let statement = row(Attitude::Support, 1, None)?;
+        assert!(
+            history
+                .append(statement, Basis::Prediction, source(2)?)
+                .is_err()
+        );
+        assert!(
+            history
+                .append(
+                    statement,
+                    Basis::Assertion,
+                    Dependency::new(other, [2; 32], public.clone())?
+                )
+                .is_err()
+        );
+        let first = history.append(
+            statement,
+            Basis::Assertion,
+            Dependency::new(partition, [2; 32], secret.clone())?,
+        )?;
+        assert_eq!(first, NonZeroU32::MIN);
+        history.append(
+            row(Attitude::Withdraw, 2, Some(first))?,
+            Basis::Retraction,
+            source(3)?,
+        )?;
+        let cut = Cut::at(RecordedAt(2));
+        let mut calls = Vec::new();
+        let mut ctx = context()?;
+        let result = history.assess(
+            &gate,
+            &mut ctx,
+            cut,
+            ValidAt(5),
+            |stage, obligations| {
+                assert_eq!(obligations.len(), 4);
+                assert!(obligations.contains(&[2; 32]));
+                calls.push(stage);
+                Some(partition)
+            },
+        )?;
+        assert_eq!(result.value().status(), Status::Unknown);
+        assert_eq!(result.label(), &secret);
+        assert_eq!(result.obligations().len(), 4);
+        assert_eq!(ctx.current_label()?, &secret);
+        assert_eq!(calls, [Stage::Read, Stage::Release]);
+        for release in
+            [None, Some(other), Some(Partition::new([1; 32], [3; 32])?)]
+        {
+            let mut denied = context()?;
+            assert!(
+                history
+                    .assess(&gate, &mut denied, cut, ValidAt(5), |stage, _| {
+                        match stage {
+                            Stage::Read => Some(partition),
+                            Stage::Release => release,
+                        }
+                    })
+                    .is_err()
+            );
+            assert!(denied.current_label().is_err());
+        }
+        let lower = Gate {
+            control: &request,
+            sink: &public,
+            route: &route,
+        };
+        let mut attempts = 0;
+        assert!(
+            history
+                .assess(&lower, &mut context()?, cut, ValidAt(5), |_, _| {
+                    attempts += 1;
+                    Some(partition)
+                })
+                .is_err()
+        );
+        assert_eq!(attempts, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn conversion_retains_both_catalog_entries_and_control() -> TestResult {
+        let partition = Partition::new([1; 32], [2; 32])?;
+        let public = Flow::new(Classification::Public);
+        let secret = Flow::new(Classification::Restricted);
+        let route = Connection {
+            purpose: "Review".parse()?,
+            destination: "Internal".parse()?,
+        };
+        let request = Dependency::new(partition, [1; 32], public.clone())?;
+        let source = Dependency::new(partition, [2; 32], public.clone())?;
+        let target = Dependency::new(partition, [3; 32], secret.clone())?;
+        let value = Dependency::new(partition, [4; 32], public)?;
+        let gate = Gate {
+            control: &request,
+            sink: &secret,
+            route: &route,
+        };
+        let length = symbol("Length", 1)?;
+        let dim = Dimension::new([1, 0, 0, 0, 0, 0, 0]);
+        let m = Unit::new(length.clone(), dim, 1.into(), 0.into())?;
+        let km = Unit::new(length, dim, 1000.into(), 0.into())?;
+        let q = Quantity::new(&km, 2.into(), Magnitude::Difference);
+        let result = gate.convert(
+            &mut context()?,
+            q,
+            &m,
+            [&value, &source, &target],
+            |_, _| Some(partition),
+        )?;
+        assert_eq!(result.value().value(), 2000.into());
+        assert_eq!(result.obligations().len(), 4);
+        assert_eq!(result.label(), &secret);
+        let mut denied = context()?;
+        assert!(
+            gate.convert(
+                &mut denied,
+                q,
+                &m,
+                [&value, &source, &target],
+                |stage, _| (stage == Stage::Read).then_some(partition)
+            )
+            .is_err()
+        );
+        assert!(denied.current_label().is_err());
+        Ok(())
+    }
+}
+
+#[cfg(feature = "archive")]
+#[test]
+fn operational_rows_reject_surrogate_keys_and_ambiguous_values() -> TestResult
+{
+    use galadril_ontology::instance::InstanceBody;
+    use galadril_ontology::knowledge::{
+        Basis, ObservationRecord, Revision, UnitDefinition,
+    };
+    use serde_json::json;
+    let mut revision = serde_json::from_value::<InstanceBody>(
+        json!({"fields":{
+            "modelModule":"test.catalog","modelVersion":"1.0.0","modelName":"Climate",
+            "statementId":"2","revision":"1","startMicros":"5","endMicros":"10","producedMicros":"8",
+            "recordedMicros":"9","basis":"Assertion","attitude":"Support"
+        }}),
+    )?;
+    let parsed = Revision::decode(&revision)?;
+    assert_eq!(parsed.statement().model(), &symbol("Climate", 1)?);
+    assert_eq!(parsed.index(), NonZeroU32::MIN);
+    assert_eq!(parsed.basis(), Basis::Assertion);
+    assert_eq!(parsed.assertion().recorded(), RecordedAt(9));
+    for (field, invalid) in [
+        ("revision", json!("01")),
+        ("revision", json!(1)),
+        ("startMicros", json!("10")),
+        ("basis", json!("Hypothesis")),
+        ("modelName", json!("Invalid name")),
+        ("replaces", json!("1")),
+        ("extra", json!("x")),
+    ] {
+        let mut hostile = revision.clone();
+        hostile.fields.insert(field.to_owned(), invalid);
+        assert!(Revision::decode(&hostile).is_err(), "{field}");
+    }
+    revision
+        .fields
+        .insert("attitude".to_owned(), json!("Withdraw"));
+    assert!(Revision::decode(&revision).is_err());
+    let definition = serde_json::from_value::<InstanceBody>(
+        json!({"fields":{
+            "unitModule":"test.catalog","unitVersion":"1.0.0","unitName":"Kelvin",
+            "kindModule":"test.catalog","kindVersion":"1.0.0","kindName":"Temperature",
+            "length":"0","mass":"0","time":"0","current":"0","temperature":"1","amount":"0","luminousIntensity":"0",
+            "scaleNumerator":"1","scaleDenominator":"1","offsetNumerator":"0","offsetDenominator":"1"
+        }}),
+    )?;
+    let unit = UnitDefinition::decode(&definition)?;
+    let mut observation = serde_json::from_value::<InstanceBody>(
+        json!({"fields":{
+            "issuer":"station.one","observationId":"reading_2","qualityId":"sensor_5","procedureId":"sensor_profile",
+            "unitModule":"test.catalog","unitVersion":"1.0.0","unitName":"Kelvin",
+            "numerator":"5463","denominator":"20","magnitude":"Point",
+            "startMicros":"0","endMicros":"2","producedMicros":"2","recordedMicros":"3"
+        }}),
+    )?;
+    let sample = ObservationRecord::decode(&observation)?;
+    assert_eq!(sample.quantity(&unit)?.value(), Rational::new(5463, 20)?);
+    observation
+        .fields
+        .insert("unitVersion".to_owned(), json!("2.0.0"));
+    assert!(
+        ObservationRecord::decode(&observation)?
+            .quantity(&unit)
+            .is_err()
+    );
+    observation
+        .fields
+        .insert("denominator".to_owned(), json!("0"));
+    assert!(ObservationRecord::decode(&observation).is_err());
+    Ok(())
+}
