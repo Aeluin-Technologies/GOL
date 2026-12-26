@@ -3,7 +3,7 @@
 
 use std::num::NonZeroU64;
 
-use super::super::charge_history;
+use super::super::{MAX_COLUMNS, MAX_PRODUCTS, charge_history};
 use super::{
     Computation, Error, Joined, MAX_PAYLOAD_BYTES, RecordBatch,
     RecordTransform, Requirements, Schema, Unavailable, analysis, source,
@@ -46,6 +46,24 @@ pub struct ForeignProposal {
     pub records: Vec<Vec<u8>>,
 }
 
+impl ForeignProposal {
+    // Preflight bounds every logical length first. Trim allocation slack
+    // without inspecting bytes or making admission depend on capacity.
+    fn normalize(mut self) -> Self {
+        self.transform.fields =
+            self.transform.fields.into_boxed_slice().into_vec();
+        self.records = self.records.into_boxed_slice().into_vec();
+        self.origins = self.origins.into_boxed_slice().into_vec();
+        for row in &mut self.records {
+            *row = std::mem::take(row).into_boxed_slice().into_vec();
+        }
+        for ids in &mut self.origins {
+            *ids = std::mem::take(ids).into_boxed_slice().into_vec();
+        }
+        self
+    }
+}
+
 /// Privately verified result retaining the owner's full invocation.
 /// This is neither a release decision nor evidence of empirical validity.
 pub struct VerifiedForeign<'a> {
@@ -72,6 +90,11 @@ impl<'a> ForeignInvocation<'a> {
     /// again after replay. It must reject transplants even if all local
     /// IDs and bytes match. No external code is executed here.
     ///
+    /// The 1 MiB quota covers encoded record lengths. The verifier discards
+    /// excess proposal vector capacity before either callback and retains
+    /// only exact-length vectors. The host must bound decoding, initial
+    /// allocations, allocator overhead and any transient reallocation.
+    ///
     /// # Errors
     ///
     /// Any inconsistent evidence, invalid mapping, quota overrun,
@@ -86,6 +109,7 @@ impl<'a> ForeignInvocation<'a> {
         context.checked(|context| {
             self.preflight(&candidate, schema)
                 .map_err(|_| Unavailable)?;
+            let candidate = candidate.normalize();
             let mut requirements =
                 self.approved.observe(self.joined, schema, context)?;
             analysis::observe(
@@ -146,14 +170,26 @@ impl<'a> ForeignInvocation<'a> {
             self.invocation == [0; 32] ||
             candidate.implementation != self.implementation ||
             candidate.invocation != self.invocation ||
-            candidate.origins.len() != count ||
-            candidate.records.len() != count
+            !quota::exact_count(
+                count,
+                candidate.origins.len(),
+                MAX_PRODUCTS,
+            ) ||
+            !quota::exact_count(
+                count,
+                candidate.records.len(),
+                MAX_PRODUCTS,
+            )
         {
             return Err(Error::Binding);
         }
         let mut bytes = MAX_PAYLOAD_BYTES;
         for (ids, record) in candidate.origins.iter().zip(&candidate.records) {
-            if ids.len() != self.joined.columns.len() {
+            if !quota::exact_count(
+                self.joined.columns.len(),
+                ids.len(),
+                MAX_COLUMNS,
+            ) {
                 return Err(Error::Binding);
             }
             bytes = quota::remaining_bytes(bytes, record.len())

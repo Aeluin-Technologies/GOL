@@ -8,6 +8,7 @@ mod definitions;
 #[path = "../../tests/support/instance_archives.rs"]
 mod instance_tests;
 pub mod instances;
+mod mapping;
 #[cfg(test)]
 mod minimum_profile;
 mod reader;
@@ -22,6 +23,7 @@ pub use contract::{
 };
 pub(crate) use contract::{decode, encode};
 pub use definitions::DefinitionCache;
+pub use mapping::{MappingEvidence, StaticMapping};
 pub use reader::{ArchiveReader, LocalFile, RangeReader, RangeRequest};
 #[cfg(feature = "parser")]
 pub use writer::{CompiledArchive, compile_archive};

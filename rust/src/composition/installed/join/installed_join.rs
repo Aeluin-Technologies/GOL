@@ -533,3 +533,160 @@ fn over_budget_manifests_do_not_reach_authentication_or_matching() -> TestResult
 }
 
 mod record_transform;
+
+#[test]
+fn additive_union_preserves_distinct_equal_values_without_matching()
+-> TestResult {
+    let schema = Schema::compile(TYPES)?;
+    let right = RIGHT.replace("bool", "Temperature");
+    let consumer = JOIN.replace("bool", "Temperature");
+    let installed = install(&schema, &[LEFT, &right, &consumer])?;
+    let roster = join()?;
+    let mut inputs = inputs(&roster)?;
+    let second = inputs.last_mut().ok_or("column")?;
+    second.shape = "Temperature".parse()?;
+    for row in &mut second.rows {
+        row.key = 9;
+        row.value = b"41".to_vec();
+    }
+    let mode = AdditiveUnion {
+        roster,
+        element: "Temperature".parse()?,
+    };
+    let result = mode.evaluate(
+        &installed,
+        &schema,
+        &inputs,
+        &mut context()?,
+        |_, _, _, _| true,
+    )?;
+    assert_eq!(result.rows().len(), 6);
+    assert_eq!(result.binding(), (&mode, &installed));
+    assert!(result.rows().iter().all(|(_, row)| row.value == b"41"));
+    let identities = result
+        .rows()
+        .iter()
+        .map(|(column, row)| {
+            (column.producer.as_str().to_owned(), row.id.get())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        identities,
+        [
+            ("station.capture", 1),
+            ("station.capture", 2),
+            ("station.capture", 3),
+            ("weather.capture", 1),
+            ("weather.capture", 2),
+            ("weather.capture", 3)
+        ]
+        .map(|(name, id)| (name.to_owned(), id))
+    );
+    let mut forged = result.rows().to_vec();
+    forged.reverse();
+    assert!(additive::replay(result.columns(), &forged).is_err());
+    forged.pop();
+    assert!(additive::replay(result.columns(), &forged).is_err());
+    inputs.reverse();
+    for input in &mut inputs {
+        input.rows.reverse();
+    }
+    let next = mode.evaluate(
+        &installed,
+        &schema,
+        &inputs,
+        &mut context()?,
+        |_, _, _, _| true,
+    )?;
+    assert_eq!(
+        next.rows()
+            .iter()
+            .map(|(column, row)| (
+                column.producer.as_str().to_owned(),
+                row.id.get()
+            ))
+            .collect::<Vec<_>>(),
+        identities
+    );
+    Ok(())
+}
+
+#[test]
+fn additive_union_requires_every_seal_and_counts_even_unmatched_rows()
+-> TestResult {
+    let schema = Schema::compile(TYPES)?;
+    let right = RIGHT.replace("bool", "Temperature");
+    let consumer = JOIN.replace("bool", "Temperature");
+    let installed = install(&schema, &[LEFT, &right, &consumer])?;
+    let mut mode = AdditiveUnion {
+        roster: join()?,
+        element: "Temperature".parse()?,
+    };
+    let mut inputs = inputs(&mode.roster)?;
+    let empty = inputs.last_mut().ok_or("column")?;
+    empty.shape = "Temperature".parse()?;
+    empty.rows.clear();
+    empty.count = 0;
+    empty.history.flow = Flow::new(Classification::Restricted);
+    empty.history.obligations.insert("empty.seal".parse()?);
+    mode.roster.product_limit = 3;
+    let result = mode.evaluate(
+        &installed,
+        &schema,
+        &inputs,
+        &mut context()?,
+        |_, _, _, _| true,
+    )?;
+    assert_eq!(result.rows().len(), 3);
+    assert_eq!(result.columns().len(), 2);
+    assert_eq!(
+        result.requirements().flow.classification,
+        Classification::Restricted
+    );
+    assert!(
+        result
+            .requirements()
+            .obligations
+            .contains(&"empty.seal".parse()?)
+    );
+    for case in 0..6 {
+        let mut changed = mode.clone();
+        let mut claims = inputs.clone();
+        match case {
+            0 => changed.roster.product_limit = 2,
+            1 => changed.element = "Other".parse()?,
+            2 => {
+                claims.pop();
+            },
+            3 => claims.last_mut().ok_or("column")?.frontier = ValidAt(9),
+            4 => {
+                claims
+                    .first_mut()
+                    .ok_or("column")?
+                    .rows
+                    .first_mut()
+                    .ok_or("row")?
+                    .id = NonZeroU64::MIN
+            },
+            _ => {},
+        }
+        let mut ctx = context()?;
+        let mut calls = 0;
+        assert!(
+            changed
+                .evaluate(
+                    &installed,
+                    &schema,
+                    &claims,
+                    &mut ctx,
+                    |_, _, _, _| {
+                        calls += 1;
+                        case != 5 || calls < 2
+                    }
+                )
+                .is_err()
+        );
+        assert!(ctx.current_label().is_err());
+    }
+    Ok(())
+}

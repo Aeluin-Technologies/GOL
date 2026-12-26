@@ -888,3 +888,6 @@ fn sparse_templates_cannot_be_omitted_from_a_published_project()
     compile_archive(&control, &environment)?;
     Ok(())
 }
+
+#[path = "support/archive_mapping.rs"]
+mod mapping;

@@ -390,7 +390,7 @@ fn active_facts(
     Ok(facts)
 }
 
-fn seed(
+pub(super) fn seed(
     model: &mut Candidate,
     row: &Tuple,
     meter: &mut Meter<'_>,

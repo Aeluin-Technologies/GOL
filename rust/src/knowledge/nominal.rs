@@ -11,6 +11,11 @@ use crate::{
     TypeRef,
 };
 
+mod family;
+pub use family::{
+    Endpoint, FamilyObservation, ListProfile, ReadFamily, Restriction,
+};
+
 const MAX_POLICY_NAMES: usize = 512;
 const MAX_NAME_BYTES: usize = 128;
 
@@ -117,12 +122,29 @@ impl<'a> ListView<'a> {
         consumer: &'a TypeRef,
         position: ListPosition,
     ) -> Result<Self, Error> {
+        Self::check_with_budget(
+            schema,
+            module,
+            producer,
+            consumer,
+            position,
+            &mut MetadataBudget::new(),
+        )
+    }
+
+    fn check_with_budget(
+        schema: &'a Schema,
+        module: &'a Ontology,
+        producer: &'a TypeRef,
+        consumer: &'a TypeRef,
+        position: ListPosition,
+        budget: &mut MetadataBudget,
+    ) -> Result<Self, Error> {
         if schema.module() != module.module() {
             return Err(Error::Reference);
         }
         let mut requirements = Requirements::default();
         let mut aliases = BTreeSet::new();
-        let mut budget = MetadataBudget::new();
         let mut resolve = |ty| {
             let mut path = BTreeSet::new();
             let list = resolve_list(
@@ -131,7 +153,7 @@ impl<'a> ListView<'a> {
                 ty,
                 &mut path,
                 &mut requirements,
-                &mut budget,
+                budget,
             )?;
             aliases.extend(path);
             Ok::<_, Error>(list)

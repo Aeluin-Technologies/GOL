@@ -5,6 +5,7 @@ use super::{
     Tuple, WORK, checker, wire,
 };
 
+mod mapping;
 mod segments;
 pub use segments::{StaticAdmission, StaticEvidence, StaticSegment};
 #[cfg(test)]

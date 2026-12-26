@@ -39,7 +39,10 @@ pub use metric::{
     TickExtent, TickPosition, TickQuantifier, TickWindow,
 };
 #[cfg(feature = "archive")]
-pub use nominal::{ListPosition, ListView, ObservedList};
+pub use nominal::{
+    Endpoint, FamilyObservation, ListPosition, ListProfile, ListView,
+    ObservedList, ReadFamily, Restriction,
+};
 #[cfg(feature = "authorization")]
 pub use protected::{Dependency, Gate, Partition, Reviewed, SecuredHistory};
 #[cfg(feature = "archive")]
@@ -107,3 +110,6 @@ mod scientific_contract;
 
 #[cfg(all(test, feature = "archive"))]
 mod role_projection;
+
+#[cfg(all(test, feature = "archive"))]
+mod read_family;
