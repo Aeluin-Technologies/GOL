@@ -204,8 +204,14 @@ impl Program {
     /// Canonical GOL rules block body, independent of comments and source
     /// order. Names, including variable names, remain part of the identity.
     pub fn source(&self) -> String {
+        self.schema.source()
+    }
+}
+
+impl Schema {
+    pub(super) fn source(&self) -> String {
         let mut text = String::new();
-        for (name, domain) in &self.schema.domains {
+        for (name, domain) in &self.domains {
             text.push_str("domain ");
             text.push_str(name);
             text.push('=');
@@ -217,14 +223,14 @@ impl Program {
             }
             text.push(';');
         }
-        for (name, sig) in &self.schema.predicates {
+        for (name, sig) in &self.predicates {
             text.push_str(if sig.input { "input " } else { "output " });
             text.push_str(name);
             text.push('(');
             text.push_str(&sig.domains.join(","));
             text.push_str(");");
         }
-        for (name, clause) in &self.schema.clauses {
+        for (name, clause) in &self.clauses {
             text.push_str("rule ");
             text.push_str(name);
             text.push(':');

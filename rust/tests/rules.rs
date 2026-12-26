@@ -234,3 +234,132 @@ fn constants_and_collapsed_conjunctions_keep_all_origins() -> Test {
     assert!(!model.contains(program.atom("R", &["B"], Support)?));
     Ok(())
 }
+
+#[test]
+fn sparse_gold_requires_an_independent_pin_and_canonical_access_paths() -> Test
+{
+    use galadril_ontology::rules::SparseProgram;
+    use sha2::{Digest, Sha256};
+    let text = "domain N=A|B;input E(N,N);output R(N,N);rule s:R(?x,?y):-E(A,?x),!E(?x,?y);";
+    let checked = SparseProgram::compile(text)?;
+    let size = u32::try_from(text.len())?.to_be_bytes();
+    let fixture = [
+        b"GOLD\x02\0\0\0\x07".as_slice(),
+        size.as_slice(),
+        text.as_bytes(),
+        &[0, 1, 2, 2, 1, 0, 2, 0, 1],
+    ]
+    .concat();
+    let pin = |bytes: &[u8]| -> [u8; 32] { Sha256::digest(bytes).into() };
+    assert_eq!(checked.canonical_bytes()?, fixture);
+    assert_eq!(checked.digest()?, pin(&fixture));
+    assert_eq!(SparseProgram::from_bytes(&fixture, pin(&fixture))?, checked);
+    assert_eq!(
+        SparseProgram::compile(&text.replace("A|B", "B|A"))?
+            .canonical_bytes()?,
+        fixture
+    );
+    assert!(SparseProgram::from_bytes(&fixture, [0; 32]).is_err());
+    assert!(Program::from_bytes(&fixture).is_err());
+    let old = Program::compile(text)?.canonical_bytes()?;
+    assert!(SparseProgram::from_bytes(&old, pin(&old)).is_err());
+
+    for (i, _) in fixture.iter().enumerate() {
+        let prefix = fixture.get(..i).ok_or(Error::Fidelity)?;
+        assert!(SparseProgram::from_bytes(prefix, pin(prefix)).is_err());
+        let mut changed = fixture.clone();
+        *changed.get_mut(i).ok_or(Error::Fidelity)? ^= 1;
+        assert!(SparseProgram::from_bytes(&changed, pin(&fixture)).is_err());
+        if !(13..13 + text.len()).contains(&i) {
+            assert!(
+                SparseProgram::from_bytes(&changed, pin(&changed)).is_err()
+            );
+        }
+    }
+    let mut reordered = fixture.clone();
+    reordered
+        .get_mut(13..13 + text.len())
+        .ok_or(Error::Fidelity)?
+        .copy_from_slice(text.replace("A|B", "B|A").as_bytes());
+    assert!(SparseProgram::from_bytes(&reordered, pin(&reordered)).is_err());
+    reordered
+        .get_mut(13..13 + text.len())
+        .ok_or(Error::Fidelity)?
+        .copy_from_slice(
+            text.replace(
+                "input E(N,N);output R(N,N);",
+                "output R(N,N);input E(N,N);",
+            )
+            .as_bytes(),
+        );
+    assert_eq!(
+        SparseProgram::from_bytes(&reordered, pin(&reordered)),
+        Err(Error::Fidelity)
+    );
+    let mut suffix = fixture;
+    suffix.push(0);
+    assert!(SparseProgram::from_bytes(&suffix, pin(&suffix)).is_err());
+    Ok(())
+}
+
+#[test]
+fn sparse_access_masks_bind_only_earlier_occurrences() -> Test {
+    use galadril_ontology::rules::SparseProgram;
+    use sha2::{Digest, Sha256};
+    let text = "domain N=A|B|C|D|E|F|G|H|I|J|K|L|M|N|O|P;
+        input E(N,N,N,N,N,N,N,N);
+        output R(N,N);
+        rule pair:R(?x,?y):-E(?x,?x,A,A,A,A,A,A),!E(?y,?y,A,A,A,A,A,?x);";
+    let checked = SparseProgram::compile(text)?;
+    let wire = checked.canonical_bytes()?;
+    assert!(wire.ends_with(&[0, 1, 2, 8, 252, 0, 8, 124, 128]));
+    assert_eq!(
+        SparseProgram::from_bytes(&wire, checked.digest()?)?,
+        checked
+    );
+    let flipped = SparseProgram::compile(&text.replace("!E", "E"))?;
+    let changed = flipped.canonical_bytes()?;
+    assert!(matches!(
+        SparseProgram::from_bytes(&changed, checked.digest()?),
+        Err(Error::Scope)
+    ));
+    assert_eq!(
+        SparseProgram::from_bytes(&changed, flipped.digest()?)?,
+        flipped
+    );
+
+    let canonical = text.lines().map(str::trim).collect::<String>();
+    for (invalid, expected) in [
+        (
+            canonical.replace("output R", "input Q(X);output R"),
+            Error::Unknown,
+        ),
+        (
+            canonical.replace("pair:R(?x", "pair:R(?free"),
+            Error::Unsafe,
+        ),
+        (
+            canonical.replace("pair:R(?x,?y)", "pair:E(?x,?y,A,A,A,A,A,A)"),
+            Error::Unsafe,
+        ),
+    ] {
+        let mut bytes = b"GOLD\x02\0\0\0\x07".to_vec();
+        bytes.extend_from_slice(&u32::try_from(invalid.len())?.to_be_bytes());
+        bytes.extend_from_slice(invalid.as_bytes());
+        bytes.extend_from_slice(&[0, 1, 2, 8, 252, 0, 8, 124, 128]);
+        assert_eq!(
+            SparseProgram::from_bytes(&bytes, Sha256::digest(&bytes).into()),
+            Err(expected)
+        );
+    }
+    for (offset, byte) in [(8, 15), (9, 255), (13, 255), (wire.len() - 1, 255)]
+    {
+        let mut bytes = wire.clone();
+        *bytes.get_mut(offset).ok_or(Error::Fidelity)? = byte;
+        assert!(
+            SparseProgram::from_bytes(&bytes, Sha256::digest(&bytes).into())
+                .is_err()
+        );
+    }
+    Ok(())
+}

@@ -7,6 +7,7 @@ use super::{Error, Origin, Polarity, Schema, Tuple, source};
 mod checker;
 mod index;
 mod join;
+mod wire;
 
 // Physical work limits are on realized data, including the independent replay.
 // String sizes, arity, variable and occurrence counts are bounded by the
