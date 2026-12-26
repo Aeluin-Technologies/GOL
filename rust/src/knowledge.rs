@@ -6,6 +6,8 @@
 mod foundation;
 mod history;
 mod measurement;
+#[cfg(feature = "archive")]
+mod nominal;
 #[cfg(feature = "authorization")]
 mod protected;
 #[cfg(feature = "archive")]
@@ -23,6 +25,8 @@ pub use history::{
 pub use measurement::{
     Catalog, Dimension, Magnitude, MeasurementError, Quantity, Rational, Unit,
 };
+#[cfg(feature = "archive")]
+pub use nominal::{ListPosition, ListView, ObservedList};
 #[cfg(feature = "authorization")]
 pub use protected::{Dependency, Gate, Partition, Reviewed, SecuredHistory};
 #[cfg(feature = "archive")]
@@ -71,5 +75,7 @@ pub fn scientific_sources() -> [crate::syntax::Source<'static>; 1] {
     }]
 }
 
+#[cfg(all(test, feature = "archive"))]
+mod nominal_read_view;
 #[cfg(all(test, feature = "archive"))]
 mod scientific_contract;
