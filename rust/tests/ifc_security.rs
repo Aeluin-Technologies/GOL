@@ -841,3 +841,27 @@ fn scalar_codec_is_canonical_for_all_single_octets() {
         }
     }
 }
+
+#[test]
+fn type_floors_survive_value_aliases_and_nominal_fields() -> base::TestResult {
+    use galadril_ontology::authorization::Flow;
+    use galadril_ontology::{Classification, FieldRef};
+
+    let project = fixture::project()?;
+    let owner = base::symbol(&project, "Profile")?;
+    let mut env = fixture::environment(&project)?;
+    for (name, field) in [("OptionalName", "alias"), ("Status", "status")] {
+        let target = base::symbol(&project, name)?;
+        let floor = Flow::new(Classification::Restricted);
+        env.target_floors.insert(target.into(), floor.clone());
+        let compiled = compile(&project, &env);
+        let contract = compiled.publishable().ok_or("missing contract")?;
+        let reference = FieldRef::new(owner.clone(), field.parse()?);
+        assert!(
+            contract
+                .flow(&reference.into())
+                .is_some_and(|flow| flow.dominates(&floor))
+        );
+    }
+    Ok(())
+}

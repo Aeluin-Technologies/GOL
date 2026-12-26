@@ -4,25 +4,13 @@ use std::collections::BTreeMap;
 
 use super::propagation::declaration;
 use super::{
-    Descriptor, Flow, Issue, IssueKind, Operation, Route, SecurityEnvironment,
-    SinkKind,
+    CanonicalScalar, Descriptor, Flow, Issue, IssueKind, Operation, Route,
+    SecurityEnvironment, SinkKind,
 };
 use crate::semantic::Project;
 use crate::{
     Declaration, FieldKind, FieldRef, Primitive, QualifiedName, TypeRef,
 };
-
-/// Representation of a scalar before any outer framing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum CanonicalScalar {
-    /// UTF-8 bytes preserving the exact scalar sequence.
-    Utf8,
-    /// One octet, zero or one.
-    Boolean,
-    /// An exact case-sensitive variant identifier of the nominal enum.
-    Variant,
-}
 
 /// A deployment-declared read followed by a write without conversion.
 /// The deployment revision must include this contract. No grant is issued.
@@ -133,46 +121,60 @@ fn scalar<'a>(
     None
 }
 
-/// Validated scalar representation. A variant name must additionally
-/// belong to the declared enum at the value validation boundary.
-#[derive(Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Scalar<'a> {
-    /// Exact Unicode scalar sequence, without normalization.
-    Text(&'a str),
-    /// Canonical boolean.
-    Boolean(bool),
-    /// Syntactically valid nominal variant identifier.
-    Variant(crate::Name),
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::semantic::{Environment, analyze_project};
+    use crate::syntax::parse_source;
+    use crate::{ExternalTypeRegistry, ModuleVersion, Version};
 
-impl CanonicalScalar {
-    /// Decodes one scalar frame, rejecting alternate or malformed spellings.
-    #[must_use]
-    pub fn decode(self, bytes: &[u8]) -> Option<Scalar<'_>> {
-        match self {
-            Self::Utf8 => Some(Scalar::Text(std::str::from_utf8(bytes).ok()?)),
-            Self::Boolean => match bytes {
-                [0] => Some(Scalar::Boolean(false)),
-                [1] => Some(Scalar::Boolean(true)),
-                _ => None,
-            },
-            Self::Variant => Some(Scalar::Variant(
-                std::str::from_utf8(bytes).ok()?.parse().ok()?,
-            )),
+    #[test]
+    fn resolves_only_exact_stored_scalar_fields()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = parse_source(
+            "copy.gol",
+            r#"
+            ontology fixture.copy version "1.0.0" {
+                type Alias = String;
+                enum Flag { On, Off }
+                struct Container { field text: String; }
+                entity Device {
+                    key id: String;
+                    field name: Alias;
+                    field flag: Flag;
+                    field nested: Container;
+                }
+                relation Link {
+                    role source: Device [1..1];
+                    role target: Device [1..1];
+                    field active: bool;
+                }
+            }
+        "#,
+        )?;
+        let registry = ExternalTypeRegistry::default();
+        let project =
+            analyze_project(&[source], &Environment::new(&registry))?;
+        let module =
+            ModuleVersion::new("fixture.copy".parse()?, Version::new(1, 0, 0));
+        for (owner, field, expected) in [
+            ("Device", "name", Some(CanonicalScalar::Utf8)),
+            ("Device", "flag", Some(CanonicalScalar::Variant)),
+            ("Link", "active", Some(CanonicalScalar::Boolean)),
+            ("Device", "id", None),
+            ("Device", "nested", None),
+            ("Device", "unknown", None),
+            ("Container", "text", None),
+        ] {
+            let input = FieldRef::new(
+                module.reference(owner.parse()?),
+                field.parse()?,
+            );
+            assert_eq!(
+                scalar(&project, &input).map(|(_, encoding)| encoding),
+                expected
+            );
         }
-    }
-}
-
-impl Scalar<'_> {
-    /// Borrows the canonical bytes of the scalar without outer framing.
-    #[must_use]
-    pub fn encode(&self) -> &[u8] {
-        match self {
-            Self::Text(text) => text.as_bytes(),
-            Self::Boolean(true) => &[1],
-            Self::Boolean(false) => &[0],
-            Self::Variant(name) => name.as_str().as_bytes(),
-        }
+        Ok(())
     }
 }

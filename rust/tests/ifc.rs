@@ -185,6 +185,11 @@ fn product_order_matches_independent_membership_oracle()
             let right = sample_flow(b)?;
             let joined = left.join(&right);
             let met = left.meet(&right);
+            assert_eq!(
+                met.classification,
+                sample_flow((a & 3).min(b & 3))?.classification
+            );
+            assert_eq!(met.compartments, sample_flow(a & b & 4)?.compartments);
             let mut context =
                 Computation::from_inputs(ceiling.clone(), left.clone())?;
             context.observe(&right)?;

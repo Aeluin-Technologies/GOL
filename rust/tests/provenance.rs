@@ -93,3 +93,22 @@ fn boundary_round_trips() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[test]
+fn frozen_v1_manifest_matches_independent_sha256_vector()
+-> Result<(), Box<dyn std::error::Error>> {
+    let scope = Scope::new(b"t", b"r", b"v")?;
+    let expected = [
+        71, 79, 76, 80, 1, 124, 234, 133, 185, 88, 139, 243, 33, 1, 30, 61, 3,
+        185, 228, 241, 182, 4, 53, 135, 74, 201, 11, 132, 194, 186, 57, 197,
+        225, 106, 129, 239, 205, 0, 0, 0, 3, 176, 12, 248, 234, 169, 247, 3,
+        111, 182, 240, 94, 254, 247, 90, 109, 221, 135, 106, 146, 5, 84, 89,
+        172, 92, 55, 170, 141, 64, 203, 204, 62, 42,
+    ];
+    assert_eq!(Manifest::build(scope, b"abc")?.encode(), expected);
+    let parsed = Manifest::parse(scope, &expected)?;
+    let mut reader = parsed.reader();
+    reader.push(b"abc")?;
+    assert_eq!(reader.finish()?, b"abc");
+    Ok(())
+}

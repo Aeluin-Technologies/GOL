@@ -69,25 +69,18 @@ not individual artifact sizes or a production latency guarantee. Sparse reads
 save bytes but can make more HTTP requests without caching. No claim of
 universal latency improvement follows from these measurements.
 
-## Reproduction
+## Current standalone checks
 
-Use the normal repository Bazel configuration and installed host toolchains:
+Run these commands from the GOL repository root. See the [CI workflow](../.github/workflows/verify.yml) for toolchain, container and verifier setup.
+The historical numbers above do not describe the current suite.
 
 ```sh
-bazel test //platform/ontology/rust:all \
-  //platform/ontology/rust:export_outlines_test \
-  //platform/ontology/rust:remote_security_test \
-  //platform/ontology/rust:ifc_verus_test \
-  --test_env=VERUS_BIN --test_env=RUSTUP_HOME --test_env=PATH
-bazel test //platform/ontology/rust:remote_test --test_arg=--ignored
-cargo +nightly fmt -p galadril-ontology -p golc-wire --check
-cargo clippy --all-targets --all-features -- -D warnings
+cargo +nightly-2026-08-21 fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-features
+cargo test --locked --workspace --all-features -- --ignored
+bash rust/tests/verify_ifc.sh
 ```
 
-`VERUS_BIN` points to the pinned official verifier and `RUSTUP_HOME` to its
-Rust 1.98.1 installation. Docker is required for explicit container targets.
-The macOS run used a temporary Bazel output root, disabled the disk cache,
-used `--lockfile_mode=off`, and reused the installed Cargo cache with
-`--repo_env=CARGO_BAZEL_ISOLATED=false --repo_env=CARGO_NET_OFFLINE=true`.
-This preserved unrelated workspace lockfile edits. The ignored HTTP socket
-fault-injection unit test was not included in this validation pass.
+Set VERUS_BIN to the pinned official executable when it is outside PATH.
+The ignored integration tests need Docker and network access.

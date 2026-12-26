@@ -36,6 +36,33 @@ pub(super) fn propagate(
     project: &Project,
     environment: &SecurityEnvironment,
 ) -> Result<Propagation, Issue> {
+    let mut result = declared_floors(project, environment)?;
+    apply_policy_floors(project, environment, &mut result.flows)?;
+    let mut dependents = Dependents::new();
+    field_edges(
+        project,
+        &result.flows,
+        &mut dependents,
+        &mut result.prerequisites,
+    );
+    expression_edges(
+        project,
+        &result.flows,
+        &mut dependents,
+        &mut result.prerequisites,
+    );
+    action_edges(project, &mut dependents, &mut result.prerequisites);
+    propagate_labels(&mut result.flows, &dependents);
+    Ok(result)
+}
+
+type Flows = BTreeMap<Reference, Flow>;
+type Dependents = BTreeMap<Reference, BTreeSet<Reference>>;
+
+fn declared_floors(
+    project: &Project,
+    environment: &SecurityEnvironment,
+) -> Result<Propagation, Issue> {
     let mut flows = BTreeMap::new();
     let mut derived = BTreeSet::new();
     for reference in project.symbols().keys() {
@@ -84,6 +111,18 @@ pub(super) fn propagate(
         }
     }
 
+    Ok(Propagation {
+        flows,
+        derived,
+        prerequisites: Edges::new(),
+    })
+}
+
+fn apply_policy_floors(
+    project: &Project,
+    environment: &SecurityEnvironment,
+    flows: &mut Flows,
+) -> Result<(), Issue> {
     for (target, security) in project.security() {
         if let Some(label) = &security.label {
             let Some(Declaration::IfcLabel(definition)) =
@@ -130,15 +169,24 @@ pub(super) fn propagate(
         *current = current.join(floor);
     }
 
-    let mut dependents = BTreeMap::<Reference, BTreeSet<Reference>>::new();
-    let mut prerequisites = Edges::new();
+    Ok(())
+}
+
+fn field_edges(
+    project: &Project,
+    flows: &Flows,
+    dependents: &mut Dependents,
+    prerequisites: &mut Edges,
+) {
     for reference in flows.keys() {
+        if let Some(symbol) = nominal_floor(project, reference) {
+            let input = Reference::Symbol(symbol.clone());
+            if flows.contains_key(&input) {
+                edge(dependents, input, reference.clone());
+            }
+        }
         if let Reference::Field(field) = reference {
-            edge(
-                &mut dependents,
-                field.owner.clone().into(),
-                reference.clone(),
-            );
+            edge(dependents, field.owner.clone().into(), reference.clone());
             if matches!(
                 declaration(project, &field.owner),
                 Some(Declaration::View(_))
@@ -146,7 +194,7 @@ pub(super) fn propagate(
                 // A filter can leak through the existence of any projected
                 // field, so every field inherits the view-wide inputs.
                 requires(
-                    &mut prerequisites,
+                    prerequisites,
                     reference.clone(),
                     Operation::Read,
                     field.owner.clone().into(),
@@ -155,7 +203,14 @@ pub(super) fn propagate(
             }
         }
     }
+}
 
+fn expression_edges(
+    project: &Project,
+    flows: &Flows,
+    dependents: &mut Dependents,
+    prerequisites: &mut Edges,
+) {
     for dependency in project.dependencies() {
         if dependency.kind != DependencyKind::Expression {
             continue;
@@ -170,9 +225,9 @@ pub(super) fn propagate(
             Some(Declaration::Derive(derive)) => {
                 let target = Reference::Field(derive.target.clone());
                 if input != &target {
-                    edge(&mut dependents, input.clone(), target.clone());
+                    edge(dependents, input.clone(), target.clone());
                     requires(
-                        &mut prerequisites,
+                        prerequisites,
                         target,
                         Operation::Read,
                         input.clone(),
@@ -182,9 +237,9 @@ pub(super) fn propagate(
             },
             Some(Declaration::View(_)) => {
                 let target = dependency.owner.clone().into();
-                edge(&mut dependents, input.clone(), target);
+                edge(dependents, input.clone(), target);
                 requires(
-                    &mut prerequisites,
+                    prerequisites,
                     dependency.owner.clone().into(),
                     Operation::Read,
                     input.clone(),
@@ -195,7 +250,13 @@ pub(super) fn propagate(
             _ => {},
         }
     }
+}
 
+fn action_edges(
+    project: &Project,
+    dependents: &mut Dependents,
+    prerequisites: &mut Edges,
+) {
     for reference in project.symbols().keys() {
         if let Some(Declaration::Action(action)) =
             declaration(project, reference)
@@ -247,7 +308,7 @@ pub(super) fn propagate(
                 }
                 if let Effect::Write(target) = effect {
                     requires(
-                        &mut prerequisites,
+                        prerequisites,
                         reference.clone().into(),
                         Operation::Execute,
                         target.clone(),
@@ -256,9 +317,9 @@ pub(super) fn propagate(
                 }
             }
             for input in observations {
-                edge(&mut dependents, input.clone(), reference.clone().into());
+                edge(dependents, input.clone(), reference.clone().into());
                 requires(
-                    &mut prerequisites,
+                    prerequisites,
                     reference.clone().into(),
                     Operation::Execute,
                     input,
@@ -267,7 +328,9 @@ pub(super) fn propagate(
             }
         }
     }
+}
 
+fn propagate_labels(flows: &mut Flows, dependents: &Dependents) {
     // Each update raises confidentiality or narrows a finite release set.
     // Scheduling only affected nodes handles dependency cycles without
     // repeatedly scanning unrelated ontologies.
@@ -289,46 +352,75 @@ pub(super) fn propagate(
             }
         }
     }
-    Ok(Propagation {
-        flows,
-        prerequisites,
-        derived,
+}
+
+enum FieldType<'a> {
+    Value(&'a TypeRef),
+    Owned(&'a SymbolRef),
+}
+
+fn field_type<'a>(
+    project: &'a Project,
+    field: &FieldRef,
+) -> Option<FieldType<'a>> {
+    let name = field.name.as_str();
+    let fields = match declaration(project, &field.owner)? {
+        Declaration::View(view) => {
+            return Some(FieldType::Value(&view.outputs.get(name)?.result));
+        },
+        Declaration::Entity(entity) => &entity.fields,
+        Declaration::Relation(relation) => &relation.fields,
+        Declaration::Struct(record) => &record.fields,
+        _ => return None,
+    };
+    Some(match &fields.get(name)?.kind {
+        FieldKind::Value(ty) | FieldKind::Key(ty) => FieldType::Value(ty),
+        FieldKind::OwnedAttribute { attribute, .. } => {
+            FieldType::Owned(attribute)
+        },
     })
+}
+
+/// The name is transparent for representation, but its label is a floor.
+/// Each alias contributes one edge so long chains share the worklist.
+fn nominal_floor<'a>(
+    project: &'a Project,
+    reference: &Reference,
+) -> Option<&'a SymbolRef> {
+    let mut ty = match reference {
+        Reference::Field(field) => match field_type(project, field)? {
+            FieldType::Owned(attribute) => return Some(attribute),
+            FieldType::Value(ty) => ty,
+        },
+        Reference::Symbol(symbol) => match declaration(project, symbol)? {
+            Declaration::TypeAlias(alias) => &alias.target,
+            Declaration::Attribute(attribute) => &attribute.value_type,
+            _ => return None,
+        },
+    };
+    loop {
+        match ty {
+            TypeRef::Option(inner) | TypeRef::List { element: inner, .. } => {
+                ty = inner
+            },
+            TypeRef::Named(symbol) => return Some(symbol),
+            _ => return None,
+        }
+    }
 }
 
 /// A whole structured value could contain a member with its own label or
 /// guard. The current decision profile handles named fields, so it must
 /// reject aggregate release until child-level enforcement is available.
 pub(super) fn structured_value(project: &Project, field: &FieldRef) -> bool {
-    let ty = match declaration(project, &field.owner) {
-        Some(Declaration::View(view)) => view
-            .outputs
-            .get(field.name.as_str())
-            .map(|output| &output.result),
-        Some(declaration) => {
-            let fields = match declaration {
-                Declaration::Entity(entity) => &entity.fields,
-                Declaration::Relation(relation) => &relation.fields,
-                Declaration::Struct(record) => &record.fields,
-                _ => return false,
-            };
-            fields.get(field.name.as_str()).and_then(|field| {
-                match &field.kind {
-                    FieldKind::Value(ty) | FieldKind::Key(ty) => Some(ty),
-                    FieldKind::OwnedAttribute { attribute, .. } => {
-                        match self::declaration(project, attribute) {
-                            Some(Declaration::Attribute(attribute)) => {
-                                Some(&attribute.value_type)
-                            },
-                            _ => None,
-                        }
-                    },
-                }
-            })
+    let mut ty = match field_type(project, field) {
+        Some(FieldType::Value(ty)) => ty,
+        Some(FieldType::Owned(symbol)) => match declaration(project, symbol) {
+            Some(Declaration::Attribute(attribute)) => &attribute.value_type,
+            _ => return true,
         },
-        None => None,
+        None => return false,
     };
-    let Some(mut ty) = ty else { return false };
     loop {
         match ty {
             TypeRef::Option(inner) | TypeRef::List { element: inner, .. } => {
@@ -410,5 +502,69 @@ pub(super) fn inherited(route: &Route) -> Option<Route> {
         Some(Route::new(owner(&route.target).clone(), route.operation))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authorization::AuthorityRevision;
+    use crate::semantic::{Environment, analyze_project};
+    use crate::syntax::parse_source;
+    use crate::{
+        Classification, ExternalTypeRegistry, ModuleVersion, Version,
+        VersionedName,
+    };
+
+    #[test]
+    fn owned_attribute_protects_field_and_derived_value()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = parse_source(
+            "owned.gol",
+            r#"
+            ontology fixture.owned version "1.0.0" {
+                attribute Subject: String;
+                entity Message {
+                    owns Subject [1..1];
+                    field title: String;
+                }
+                derive Title on Message.title: String = Subject;
+            }
+        "#,
+        )?;
+        let registry = ExternalTypeRegistry::default();
+        let project =
+            analyze_project(&[source], &Environment::new(&registry))?;
+        let module = ModuleVersion::new(
+            "fixture.owned".parse()?,
+            Version::new(1, 0, 0),
+        );
+        let pin = AuthorityRevision::new(
+            VersionedName::new(
+                "fixture.policy".parse()?,
+                Version::new(1, 0, 0),
+            ),
+            [1; 32],
+        );
+        let mut env =
+            SecurityEnvironment::new(pin, Flow::new(Classification::Public));
+        let secret = Flow::new(Classification::Restricted);
+        env.target_floors.insert(
+            module.reference("Subject".parse()?).into(),
+            secret.clone(),
+        );
+        let propagated =
+            propagate(&project, &env).map_err(|_| "propagation failed")?;
+        for field in ["Subject", "title"] {
+            let key = FieldRef::new(
+                module.reference("Message".parse()?),
+                field.parse()?,
+            );
+            assert_eq!(
+                propagated.flows.get(&Reference::Field(key)),
+                Some(&secret)
+            );
+        }
+        Ok(())
     }
 }

@@ -14,7 +14,13 @@ if [[ "$version" != *"$required"* ]]; then
     exit 1
 fi
 proof="$(dirname "$0")/../proofs/ifc.rs"
+for lemma in family_bounds least_upper greatest_lower no_alternative_release; do
+    grep -Eq "^proof fn ${lemma}[(]" "$proof" || {
+        printf 'Missing IFC proof %s\n' "$lemma" >&2
+        exit 1
+    }
+done
 work=$(mktemp -d "${TEST_TMPDIR:-${TMPDIR:-/tmp}}/gol-proof.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 "$verifier" "$proof" --no-cheating --compile -o "$work/ifc-verified" | tee "$work/report"
-grep -Eq 'verification results:: (2[8-9]|[3-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
+grep -Eq 'verification results:: (3[2-9]|[4-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"

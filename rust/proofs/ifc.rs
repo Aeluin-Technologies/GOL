@@ -1,6 +1,7 @@
 //! Verify the same executable scalar rules imported by the production gate.
 
 use vstd::prelude::*;
+use vstd::iset::ISet;
 
 #[path = "../src/authorization/kernel.rs"]
 mod kernel;
@@ -75,14 +76,15 @@ fn level_bounds(a: u8, b: u8, candidate: u8) {
 #[verus_verify]
 fn scoped_observation(
     primary: bool, related: bool, owner: bool, revision: bool,
+    other_owner: bool, other_revision: bool,
     relation: bool, contextual: bool, flow: bool,
 ) {
     let p = kernel::bound_resource(owner, primary, revision);
-    let r = kernel::bound_resource(owner, related, revision);
+    let r = kernel::bound_resource(other_owner, related, other_revision);
     let grant = kernel::obligations(relation, contextual, flow);
     proof! {
         assert((p && r && grant) == (primary && related && owner && revision
-            && relation && contextual && flow));
+            && other_owner && other_revision && relation && contextual && flow));
         assert((!primary || !related) ==> !(p && r && grant));
     }
 }
@@ -102,15 +104,34 @@ fn deterministic_write(
     }
 }
 
+#[verus_verify]
+fn read_then_release(
+    initial: u8, maximum: u8, input: u8, sink: u8,
+    read_dimensions: bool, write_dimensions: bool,
+) {
+    let candidate = kernel::new_state(initial, maximum);
+    let release = match candidate {
+        Some(mut state) => {
+            let _observed = kernel::observe_state(&mut state, input, read_dimensions);
+            kernel::may_write_state(&state, sink, write_dimensions)
+        },
+        None => false,
+    };
+    proof! {
+        assert(release == (initial <= maximum && input <= maximum
+            && initial <= sink && input <= sink && read_dimensions && write_dimensions));
+    }
+}
+
 verus! {
 
 // Each coordinate ranges over arbitrary names, including a fresh name
 // for the unrestricted case. No finite enumeration is required here.
 struct Label {
     level: u8,
-    compartments: Set<int>,
-    destinations: Set<int>,
-    purposes: Set<int>,
+    compartments: ISet<int>,
+    destinations: ISet<int>,
+    purposes: ISet<int>,
 }
 
 spec fn flows(a: Label, b: Label) -> bool {
@@ -277,6 +298,143 @@ proof fn verified_append(payload: Seq<u8>, offset: int, end: int, prefix: Seq<u8
     if end == payload.len() {
         assert(payload.subrange(0, end) =~= payload);
     }
+}
+
+// The executable classification enum has exactly ranks 0 through 3.
+// Set membership represents a point of the fixed vocabulary.
+spec fn family(f: ISet<Label>) -> bool {
+    forall |x: Label| #[trigger] f.contains(x) ==> x.level <= 3
+}
+
+spec fn reaches(f: ISet<Label>, n: u8) -> bool {
+    exists |x: Label| #[trigger] f.contains(x) && x.level >= n
+}
+
+spec fn below(f: ISet<Label>, n: u8) -> bool {
+    exists |x: Label| #[trigger] f.contains(x) && x.level <= n
+}
+
+spec fn supremum(f: ISet<Label>) -> Label {
+    Label {
+        level: if reaches(f, 3) { 3 } else if reaches(f, 2) { 2 }
+            else if reaches(f, 1) { 1 } else { 0 },
+        compartments: ISet::new(|i: int|
+            exists |x: Label| #[trigger] f.contains(x) && x.compartments.contains(i)),
+        destinations: ISet::new(|i: int|
+            forall |x: Label| #[trigger] f.contains(x) ==> x.destinations.contains(i)),
+        purposes: ISet::new(|i: int|
+            forall |x: Label| #[trigger] f.contains(x) ==> x.purposes.contains(i)),
+    }
+}
+
+spec fn infimum(f: ISet<Label>) -> Label {
+    Label {
+        level: if below(f, 0) { 0 } else if below(f, 1) { 1 }
+            else if below(f, 2) { 2 } else { 3 },
+        compartments: ISet::new(|i: int|
+            forall |x: Label| #[trigger] f.contains(x) ==> x.compartments.contains(i)),
+        destinations: ISet::new(|i: int|
+            exists |x: Label| #[trigger] f.contains(x) && x.destinations.contains(i)),
+        purposes: ISet::new(|i: int|
+            exists |x: Label| #[trigger] f.contains(x) && x.purposes.contains(i)),
+    }
+}
+
+proof fn family_bounds(f: ISet<Label>, member: Label)
+    requires family(f), f.contains(member),
+    ensures
+        flows(member, supremum(f)),
+        flows(infimum(f), member),
+        supremum(f).level <= 3, infimum(f).level <= 3,
+{
+    assert(member.level <= 3);
+    assert(member.level >= 1 ==> reaches(f, 1));
+    assert(member.level >= 2 ==> reaches(f, 2));
+    assert(member.level >= 3 ==> reaches(f, 3));
+    assert(member.level <= 0 ==> below(f, 0));
+    assert(member.level <= 1 ==> below(f, 1));
+    assert(member.level <= 2 ==> below(f, 2));
+}
+
+proof fn least_upper(f: ISet<Label>, upper: Label)
+    requires family(f), upper.level <= 3,
+        forall |x: Label| #[trigger] f.contains(x) ==> flows(x, upper),
+    ensures flows(supremum(f), upper),
+{
+    assert forall |x: Label| #[trigger] f.contains(x) implies x.level <= upper.level by {
+        assert(flows(x,upper));
+    }
+    assert forall |i: int| #[trigger] supremum(f).compartments.contains(i)
+        implies upper.compartments.contains(i) by {
+        let x = choose |x: Label| #[trigger] f.contains(x) && x.compartments.contains(i);
+        assert(flows(x,upper));
+    }
+    assert forall |i: int| #[trigger] upper.destinations.contains(i)
+        implies supremum(f).destinations.contains(i) by {
+        assert forall |x: Label| #[trigger] f.contains(x) implies x.destinations.contains(i) by {
+            assert(flows(x, upper));
+        }
+    }
+    assert forall |i: int| #[trigger] upper.purposes.contains(i)
+        implies supremum(f).purposes.contains(i) by {
+        assert forall |x: Label| #[trigger] f.contains(x) implies x.purposes.contains(i) by {
+            assert(flows(x, upper));
+        }
+    }
+}
+
+proof fn greatest_lower(f: ISet<Label>, lower: Label)
+    requires family(f), lower.level <= 3,
+        forall |x: Label| #[trigger] f.contains(x) ==> flows(lower, x),
+    ensures flows(lower, infimum(f)),
+{
+    assert forall |x: Label| #[trigger] f.contains(x) implies lower.level <= x.level by {
+        assert(flows(lower,x));
+    }
+    assert forall |i: int| #[trigger] lower.compartments.contains(i)
+        implies infimum(f).compartments.contains(i) by {
+        assert forall |x: Label| #[trigger] f.contains(x) implies x.compartments.contains(i) by {
+            assert(flows(lower,x));
+        }
+    }
+    assert forall |i: int| #[trigger] infimum(f).destinations.contains(i)
+        implies lower.destinations.contains(i) by {
+        let x = choose |x: Label| #[trigger] f.contains(x) && x.destinations.contains(i);
+        assert(flows(lower,x));
+    }
+    assert forall |i: int| #[trigger] infimum(f).purposes.contains(i)
+        implies lower.purposes.contains(i) by {
+        let x = choose |x: Label| #[trigger] f.contains(x) && x.purposes.contains(i);
+        assert(flows(lower,x));
+    }
+}
+
+proof fn empty_family(candidate: Label)
+    requires candidate.level <= 3,
+    ensures flows(supremum(ISet::empty()), candidate),
+        flows(candidate, infimum(ISet::empty())),
+        supremum(ISet::empty()).level == 0,
+        infimum(ISet::empty()).level == 3,
+{
+    least_upper(ISet::empty(), candidate);
+    greatest_lower(ISet::empty(), candidate);
+}
+
+// Choosing another witness may add checks. It cannot remove obligations
+// or downgrade any previously observed value or branch predicate.
+proof fn no_alternative_release(
+    previous: Label, branch: Label, sink: Label,
+    actual: Set<int>, alternative: Set<int>, live: Set<int>,
+)
+    ensures
+        (flows(join(previous,branch), sink) && actual.union(alternative).subset_of(live)) ==
+        (flows(previous, sink) && flows(branch, sink) && actual.subset_of(live)
+            && alternative.subset_of(live)),
+        !flows(branch, sink) ==> !flows(join(previous, branch), sink),
+        !actual.subset_of(live) ==> !actual.union(alternative).subset_of(live),
+{
+    product_bounds(previous, branch, sink);
+    compose(actual, alternative, live, 0);
 }
 
 } // verus!
