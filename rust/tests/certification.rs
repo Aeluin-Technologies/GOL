@@ -294,3 +294,66 @@ fn retained_context_and_authority_survive_retraction() -> TestResult {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn release_cancellation_poison_and_live_recheck() -> TestResult {
+    let input = snapshot(1, 1)?;
+    let next = snapshot(2, 2)?;
+    let low = Flow::new(Classification::Public);
+    let channel = Connection {
+        purpose: "Review".parse()?,
+        destination: "Internal".parse()?,
+    };
+    let mut guard = Guard {
+        pin: pin()?,
+        snapshot: &input,
+        partition: &low,
+        program: &low,
+        control: &low,
+        sink: &low,
+        connection: &channel,
+    };
+    let mut ctx = context()?;
+    {
+        let pending = guard.evaluate_async(
+            &mut ctx,
+            &Reference,
+            |stage, r| async move {
+                if stage == Stage::Release {
+                    std::future::pending::<()>().await;
+                }
+                Some(r.commitment())
+            },
+        );
+        tokio::pin!(pending);
+        std::future::poll_fn(|cx| {
+            assert!(pending.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+    }
+    assert!(ctx.current_label().is_err());
+    let first = guard
+        .evaluate_async(&mut context()?, &Reference, |_, r| async move {
+            Some(r.commitment())
+        })
+        .await?;
+    let restored = guard
+        .recover_async(&mut context()?, first.bytes(), |_, r| async move {
+            Some(r.commitment())
+        })
+        .await?;
+    guard.snapshot = &next;
+    let mut denied = context()?;
+    assert!(
+        guard
+            .revise_async(&mut denied, &restored, |stage, r| async move {
+                tokio::task::yield_now().await;
+                (stage == Stage::Read).then(|| r.commitment())
+            })
+            .await
+            .is_err()
+    );
+    assert!(denied.current_label().is_err());
+    Ok(())
+}
