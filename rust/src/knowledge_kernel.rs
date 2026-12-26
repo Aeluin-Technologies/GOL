@@ -129,11 +129,8 @@ pub(crate) fn bounded_product(
     },
 ))]
 pub(crate) fn coordinate(rank: usize, width: usize) -> Option<(usize, usize)> {
-    if width == 0 {
-        None
-    } else {
-        Some((rank / width, rank % width))
-    }
+    let outer = rank.checked_div(width)?;
+    Some((outer, rank % width))
 }
 #[cfg(all(test, feature = "authorization"))]
 mod tests {
