@@ -88,7 +88,7 @@ impl Flow {
         )
     }
 
-    pub(super) fn permits_release(
+    pub(crate) fn permits_release(
         &self,
         destination: &QualifiedName,
         purpose: &QualifiedName,

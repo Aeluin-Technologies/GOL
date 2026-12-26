@@ -3,7 +3,7 @@
 set -euo pipefail
 out=target/coverage
 mkdir -p "$out"
-git diff --exit-code HEAD -- rust Cargo.lock Cargo.toml
+git diff --exit-code HEAD -- rust std Cargo.lock Cargo.toml
 git rev-parse HEAD > "$out/revision"
 git ls-files -z rust Cargo.toml Cargo.lock | xargs -0 sha256sum > "$out/sources.sha256"
 cargo llvm-cov --workspace --locked --all-features --lcov --output-path "$out/lcov.info"

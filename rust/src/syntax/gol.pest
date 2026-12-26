@@ -3,7 +3,10 @@ WHITESPACE = _{ " " | "\t" | "\r" | "\n" }
 COMMENT = _{ "//" ~ (!("\r" | "\n") ~ ANY)* | "/*" ~ (!"*/" ~ ANY)* ~ "*/" }
 
 file = { SOI ~ ontology_decl+ ~ EOI }
-ontology_decl = { k_ontology ~ path ~ version_clause ~ "{" ~ declaration* ~ "}" }
+ontology_decl = { k_ontology ~ path ~ version_clause ~ "{" ~ (extension | declaration)* ~ "}" }
+extension = { extension_kind ~ ident ~ k_on ~ ident ~ "{" ~ extension_body ~ "}" }
+extension_kind = @{ ("rules" | "types" | "composition") ~ !ident_continue }
+extension_body = @{ (string | character | COMMENT | ("{" ~ extension_body ~ "}") | (!("{" | "}" | "'" | "\"" | "/*" | "//") ~ ANY))* }
 version_clause = { k_version ~ string }
 
 declaration = _{

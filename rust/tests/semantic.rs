@@ -576,3 +576,36 @@ fn local_predicates_are_bound_to_their_owner_and_role() -> TestResult {
     assert!(Contract::local_invariants(&project, &b).is_err());
     Ok(())
 }
+
+#[cfg(feature = "archive")]
+#[test]
+fn positive_program_is_checked_in_its_declaring_module()
+-> Result<(), Box<dyn std::error::Error>> {
+    use galadril_ontology::ExternalTypeRegistry;
+    use galadril_ontology::semantic::{Environment, analyze_project};
+    use galadril_ontology::syntax::parse_source;
+    let text = r#"ontology network version "1.0.0" {
+        entity Graph {}
+        rules Paths on Graph {
+            domain Node = A | B | C;
+            input Edge(Node, Node);
+            output Reach(Node, Node);
+            rule seed: Reach(?x, ?y) :- Edge(?x, ?y);
+            rule step: Reach(?x, ?z) :- Reach(?x, ?y), Edge(?y, ?z);
+        }
+    }"#;
+    let registry = ExternalTypeRegistry::default();
+    let env = Environment::new(&registry);
+    analyze_project(&[parse_source("positive.gol", text)?], &env)?;
+    for invalid in [
+        text.replace("on Graph", "on Missing"),
+        text.replace("seed: Reach(?x", "seed: Reach(?free"),
+        text.replace("input Edge", "input Reach"),
+    ] {
+        assert!(
+            analyze_project(&[parse_source("invalid.gol", &invalid)?], &env)
+                .is_err()
+        );
+    }
+    Ok(())
+}

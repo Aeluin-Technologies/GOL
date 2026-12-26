@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 use golc_wire::{Block, BlockArgs, Entry, EntryArgs, FlatBufferBuilder, Kind};
 
 use super::container::{
-    Content, HEADER_LEN, MAX_BLOCK, MAX_LEVEL, PAGE_SIZE, Pointer, VERSION,
-    digest,
+    Content, HEADER_LEN, MAX_BLOCK, MAX_LEVEL, PAGE_SIZE, Pointer, digest,
 };
 use super::{ArchiveError, ArchivePin};
 
@@ -147,7 +146,7 @@ impl Writer {
             .ok_or(ArchiveError::Encoding)?;
         let mut cursor = std::io::Cursor::new(header);
         cursor.write_all(b"GOLC")?;
-        cursor.write_all(&VERSION.to_le_bytes())?;
+        cursor.write_all(&content.version().to_le_bytes())?;
         cursor.write_all(&all_bytes.to_le_bytes())?;
         cursor.write_all(&root.offset.to_le_bytes())?;
         cursor.write_all(&root_len.to_le_bytes())?;

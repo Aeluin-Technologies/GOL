@@ -1,0 +1,94 @@
+ontology gol.operations version "1.0.0" {
+    import gol.foundation version "1.0.0" as base;
+    import gol.measurement version "1.0.0" as measure;
+    import gol.evidence version "1.0.0" as evidence;
+
+    relation EventParticipation {
+        role participant: base.Individual [1..1];
+        role occurrence: base.Event [1..1];
+        field roleKind: base.Symbol;
+        field during: base.Validity;
+    }
+
+    entity UnitDefinition {
+        key unitModule: String;
+        key unitVersion: String;
+        key unitName: String;
+        field kindModule: String;
+        field kindVersion: String;
+        field kindName: String;
+        field length: i8;
+        field mass: i8;
+        field time: i8;
+        field current: i8;
+        field temperature: i8;
+        field amount: i8;
+        field luminousIntensity: i8;
+        field scaleNumerator: i64;
+        field scaleDenominator: u32;
+        field offsetNumerator: i64;
+        field offsetDenominator: u32;
+    }
+    invariant AdmissibleUnit on UnitDefinition {
+        scaleNumerator > 0 && scaleDenominator > 0 && offsetDenominator > 0
+    }
+
+    entity ObservationRecord {
+        key issuer: String;
+        key observationId: String;
+        field qualityId: String;
+        field procedureId: String;
+        field unitModule: String;
+        field unitVersion: String;
+        field unitName: String;
+        field numerator: i64;
+        field denominator: u32;
+        field magnitude: measure.Magnitude;
+        field startMicros: i64;
+        field endMicros: i64;
+        field producedMicros: i64;
+        field recordedMicros: i64;
+    }
+    invariant AdmissibleObservation on ObservationRecord {
+        startMicros < endMicros && producedMicros <= recordedMicros && denominator > 0
+    }
+    action Convert(sample: Ref<ObservationRecord>, sourceUnit: Ref<UnitDefinition>, targetUnit: Ref<UnitDefinition>)
+        -> measure.Measurement
+        effects { read(sample), read(sourceUnit), read(targetUnit) }
+        retry { idempotent };
+
+    enum Basis { Assertion, Observation, Hypothesis, Proof, Refutation, Prediction, Intervention, Retraction }
+    entity EvidenceRevision {
+        key modelModule: String;
+        key modelVersion: String;
+        key modelName: String;
+        key statementId: u64;
+        key revision: u32;
+        field replaces: Option<u32>;
+        field basis: Basis;
+        field attitude: evidence.Attitude;
+        field startMicros: i64;
+        field endMicros: i64;
+        field producedMicros: i64;
+        field recordedMicros: i64;
+    }
+    invariant AdmissibleRevision on EvidenceRevision {
+        statementId > 0 && revision > 0 && revision <= 4096 &&
+        startMicros < endMicros && producedMicros <= recordedMicros
+    }
+    entity HistorySnapshot {
+        key commitment: String;
+        field modelModule: String;
+        field modelVersion: String;
+        field modelName: String;
+        field statementId: u64;
+        field revisionCount: u32;
+    }
+    invariant BoundedHistory on HistorySnapshot {
+        statementId > 0 && revisionCount <= 4096
+    }
+    action Assess(snapshot: Ref<HistorySnapshot>, validMicros: i64, recordedMicros: i64, throughRevision: Option<u32>)
+        -> evidence.Status
+        effects { read(snapshot) }
+        retry { idempotent };
+}

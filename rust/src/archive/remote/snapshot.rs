@@ -84,6 +84,54 @@ impl RemoteArchive {
         self.reader.versions()
     }
 
+    /// Checks tenant, reader lifetime and live owner permissions before
+    /// returning the verified program to a trusted caller.
+    pub async fn program(
+        &self,
+        access: &Access,
+        name: &crate::Name,
+        runtime: &impl TrustedRuntime,
+        provider: &impl PermissionProvider,
+    ) -> Option<crate::rules::Program> {
+        if !self.owns(access) {
+            return None;
+        }
+        self.run(self.reader.program(access, name, runtime, provider))
+            .await
+    }
+
+    /// Checks tenant, reader lifetime and live owner permissions before
+    /// returning the verified shapes to a trusted caller.
+    pub async fn shapes(
+        &self,
+        access: &Access,
+        name: &crate::Name,
+        runtime: &impl TrustedRuntime,
+        provider: &impl PermissionProvider,
+    ) -> Option<crate::shapes::Schema> {
+        if !self.owns(access) {
+            return None;
+        }
+        self.run(self.reader.shapes(access, name, runtime, provider))
+            .await
+    }
+
+    /// Checks tenant, reader lifetime and live owner permissions before
+    /// returning the verified composition to a trusted caller.
+    pub async fn composition(
+        &self,
+        access: &Access,
+        name: &crate::Name,
+        runtime: &impl TrustedRuntime,
+        provider: &impl PermissionProvider,
+    ) -> Option<crate::composition::Plan> {
+        if !self.owns(access) {
+            return None;
+        }
+        self.run(self.reader.composition(access, name, runtime, provider))
+            .await
+    }
+
     /// Loads private verified requirements for a trusted runtime resolver.
     ///
     /// # Errors

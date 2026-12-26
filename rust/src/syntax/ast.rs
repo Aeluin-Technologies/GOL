@@ -67,6 +67,22 @@ pub struct Ontology<'a> {
     pub version: Text<'a>,
     /// Declarations in written order.
     pub declarations: Vec<Node<Declaration<'a>>>,
+    /// Protected extension blocks in source order.
+    pub extensions: Vec<Node<Extension<'a>>>,
+}
+
+/// The lexical boundary of a checked nested language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Extension<'a> {
+    /// Profile keyword selected by the outer grammar.
+    pub profile: Name<'a>,
+    /// Local extension name.
+    pub name: Name<'a>,
+    /// Local entity or relation controlling access to this block.
+    pub anchor: Name<'a>,
+    /// Exact inner source. Never authoritative without semantic analysis.
+    pub body: &'a str,
 }
 
 /// A declaration at module scope.

@@ -45,3 +45,5 @@ The [GOLP manifest](provenance-pages.md) is a separate authenticated-host
 transport. Consumers must deploy readers and durable storage before
 issuing detached evidence. GOLC v1, its trusted pin and existing grammar
 are unchanged. No deduction engine is part of this milestone.
+
+The [knowledge profiles](knowledge.md) develop the P1 semantics, plugin boundaries and acceptance sequence.

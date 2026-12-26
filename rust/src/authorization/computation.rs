@@ -206,3 +206,32 @@ impl Computation {
         Ok(())
     }
 }
+
+/// Poison on early return, unwinding or cancellation while a check is pending.
+pub(crate) struct Attempt<'a> {
+    pub(crate) context: &'a mut Computation,
+    pub(crate) complete: bool,
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        if !self.complete {
+            self.context.poison();
+        }
+    }
+}
+
+impl Computation {
+    pub(crate) fn checked<T, E>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut attempt = Attempt {
+            context: self,
+            complete: false,
+        };
+        let result = operation(attempt.context)?;
+        attempt.complete = true;
+        Ok(result)
+    }
+}

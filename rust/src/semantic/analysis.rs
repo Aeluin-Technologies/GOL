@@ -132,6 +132,8 @@ pub fn analyze_project(
 
     assemble(&index, scopes, facts, &mut project)
         .map_err(|error| Diagnostics::new(vec![error]))?;
+    super::extensions::check(&index, &mut project)
+        .map_err(|error| Diagnostics::new(vec![error]))?;
     Ok(project)
 }
 
