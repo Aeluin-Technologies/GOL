@@ -312,16 +312,11 @@ impl Gate<'_> {
             }
             let dependencies = std::iter::once(source.seal)
                 .chain(source.rows.iter().map(|row| row.dependency));
-            let mut budget = MetadataBudget::new();
-            for flow in [
-                context.current_label().map_err(|_| Unavailable)?,
-                &self.control.flow,
-            ]
-            .into_iter()
-            .chain(dependencies.clone().map(|d| &d.flow))
-            {
-                budget.flow(flow).map_err(|_| Unavailable)?;
-            }
+            MetadataBudget::preflight(
+                context,
+                self.control,
+                dependencies.clone(),
+            )?;
             self.review(context, dependencies, authorize, || {
                 query.replay(source)
             })

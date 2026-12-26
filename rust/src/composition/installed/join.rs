@@ -21,6 +21,9 @@ use crate::shapes::{Requirements, Schema};
 use crate::{Name, QualifiedName};
 
 mod product;
+mod transform;
+
+pub use transform::{RecordBatch, RecordTransform};
 
 const MAX_COLUMNS: usize = 16;
 const MAX_ROWS: usize = 4096;
