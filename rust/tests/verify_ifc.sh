@@ -21,6 +21,8 @@ for lemma in \
     pop_one schedule_keys alternative_supports same_supports unique_rank \
     support_lookup replay_reindex deletion_lift deletion_under \
     enumerate represent resolve_name typed_substitution faithful_premises \
+    checked_binding repeated_occurrence dictionary_inverse match_resolution \
+    exact_body audited_instance lex_rank exhaustive_origins \
     no_operational_cycle path_obligations sink_authority no_resurrection \
     historical_stability affine_coordinates; do
     if ! grep -q "^proof fn $lemma(" "$knowledge"; then
