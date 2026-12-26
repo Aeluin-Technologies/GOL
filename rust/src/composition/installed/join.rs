@@ -20,9 +20,11 @@ use crate::knowledge::{Cut, Interval, Unavailable, ValidAt};
 use crate::shapes::{Requirements, Schema};
 use crate::{Name, QualifiedName};
 
+mod additive;
 mod product;
 mod transform;
 
+pub use additive::{AdditiveUnion, UnionResult};
 pub use transform::{
     ForeignInvocation, ForeignProposal, RecordBatch, RecordTransform,
     VerifiedForeign,
