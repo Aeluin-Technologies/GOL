@@ -270,3 +270,25 @@ mod transition_tests {
         }
     }
 }
+
+/// Only the leftmost premise in the current delta may own a match.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (depth <= round && (position < pivot ==> depth < round)
+             && (position == pivot ==> depth == round)),
+))]
+pub(crate) fn delta_member(
+    position: usize,
+    pivot: usize,
+    depth: usize,
+    round: usize,
+) -> bool {
+    if position < pivot {
+        depth < round
+    } else if position == pivot {
+        depth == round
+    } else {
+        depth <= round
+    }
+}

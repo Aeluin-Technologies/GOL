@@ -110,7 +110,61 @@ fn refinement_chain(lo:i64, hi:i64, a:i64, b:i64, x:i64, y:i64, value:i64) {
     }
 }
 
+#[verus_verify]
+fn pivot_admission(position: usize, pivot: usize, depth: usize, round: usize) {
+    let fits = kernel::delta_member(position, pivot, depth, round);
+    proof! {
+        assert(fits == (depth <= round && (position < pivot ==> depth < round)
+            && (position == pivot ==> depth == round)));
+    }
+}
+
 verus! {
+
+spec fn owns_round(depths: Seq<nat>, round: nat, pivot: int) -> bool {
+    0 <= pivot < depths.len() && depths[pivot] == round &&
+        forall |i:int| 0 <= i < depths.len() ==> #[trigger] depths[i] <= round
+            && (i < pivot ==> depths[i] < round)
+}
+
+/// A realized substitution is enumerated by at most one round and pivot.
+proof fn unique_pivot(d: Seq<nat>, a: nat, b: nat, p: int, q: int)
+    requires owns_round(d,a,p), owns_round(d,b,q)
+    ensures a == b, p == q
+{
+    assert(d[p] <= b);
+    assert(d[q] <= a);
+    if p < q { assert(d[p] < b); }
+    if q < p { assert(d[q] < a); }
+}
+
+/// Every nonempty ground body has a latest premise and a leftmost tie.
+proof fn complete_pivot(d: Seq<nat>) -> (pivot: int)
+    requires d.len() > 0
+    ensures 0 <= pivot < d.len(), owns_round(d, d[pivot], pivot)
+    decreases d.len()
+{
+    let last = d.len() - 1;
+    if last == 0 {
+        assert forall |i:int| 0 <= i < d.len() implies #[trigger] d[i] <= d[0]
+            && (i < 0 ==> d[i] < d[0]) by { assert(i == 0); }
+        return 0;
+    }
+    let prev = d.drop_last();
+    let p = complete_pivot(prev);
+    assert(prev[p] == d[p]);
+    let owner = if d[p] >= d[last] { p } else { last };
+    assert forall |i:int| 0 <= i < d.len() implies #[trigger] d[i] <= d[owner]
+        && (i < owner ==> d[i] < d[owner]) by {
+        if i < last {
+            assert(prev[i] == d[i]);
+            assert(prev[i] <= prev[p]);
+        } else {
+            assert(i == last);
+        }
+    }
+    owner
+}
 
 // The relation is arbitrary. It may include edges inferred from writes,
 // triggers or pipeline declarations. A path has at least one node.

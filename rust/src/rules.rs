@@ -92,7 +92,7 @@ impl Tuple {
 }
 
 /// A source rule identifier and the exact assignment that produced a clause.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Origin {
     rule: String,
     bindings: BTreeMap<String, String>,

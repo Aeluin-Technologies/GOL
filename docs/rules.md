@@ -202,3 +202,46 @@ a dependency cone and rederives supported consequences, with full replay
 afterward. A future backward search can reduce this work on highly
 redundant data. It must still account for unfounded recursive components
 and preserve every observed security obligation.
+
+## Sparse analysis and in-memory replay
+
+The optional `sparse_rules` keyword checks the same finite grammar and
+nominal constraints. An analyzer may retain the checked template without
+enumerating all possible groundings. A project containing even one such
+block **cannot** publish a security contract, export or archive. There is
+no sparse wire representation in this milestone. The eager profile and its
+GOLD bytes remain the publication path.
+
+`SparseProgram::audit` accepts only input tuples from a single already
+admitted view. It checks every input again, then compares a synchronous
+indexed fixed point with a separate final-relation replay. The API releases
+no model. A host must protect invocation, failure, resource use and timing
+as observations of the full admitted view. There is no cross-call state.
+See the [mathematical contract](scalable-knowledge.md#5-signed-sparse-deduction).
+
+The generator stores positional postings per signed relation. The checker
+rebuilds sorted columns from the proposed rows, resolves every occurrence
+in canonical order, and rejects duplicate substitutions. Membership and
+equal cardinality prove exact support equality. Each derived row must
+match the minimum pair of depth and origin over enabled substitutions.
+Descending depth rules out cycles without a base. The Verus obligations
+cover the scalar position predicate, existence and uniqueness of the pivot.
+Rust indexes, allocation and replay are tested separately.
+
+| Bound per audit | Limit |
+| --- | ---: |
+| Realized signed rows including inputs | 16,384 |
+| Enabled rule assignments | 65,536 |
+| Work charges across generation and replay | 4,000,000 |
+| Logical byte reservations | 128 MiB |
+
+A row reserves 2,048 + 640 times its arity for both phases. Each assignment
+reserves 2,048 + 768 times the number of variables for the support and
+first-witness copies. Reservations accumulate without refunds. Whichever
+limit applies first stops evaluation. These deterministic charges do not
+measure RSS. Bounded source sizes, arity and body length also constrain
+temporary state. A work charge covers a bounded local operation such as
+a pivot, a recursive visit or a candidate row, with separate checkpoints
+for index construction. Cancellation is cooperative. Sorting one bounded
+column can finish before the next checkpoint. No partial result is returned.
+All tests with changed inputs at this stage use cold recomputation.

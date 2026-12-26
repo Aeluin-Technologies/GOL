@@ -8,7 +8,7 @@ if grep -En '(^|[^[:alnum:]_])(assume|admit|external_body|axiom)([^[:alnum:]_]|$
     exit 1
 fi
 grep -Fxq '#[path = "../src/knowledge_kernel.rs"]' "$knowledge"
-for operation in follows covers precedes within compatible exponent product shift bounded_product coordinate; do
+for operation in delta_member follows covers precedes within compatible exponent product shift bounded_product coordinate; do
     if ! grep -Fq "pub(crate) fn $operation(" "$kernel" || ! grep -Fq "kernel::$operation(" "$knowledge"; then
         printf 'Missing production decision or Verus binding for %s\n' "$operation" >&2
         exit 1
@@ -16,7 +16,7 @@ for operation in follows covers precedes within compatible exponent product shif
 done
 
 for lemma in \
-    sound_prefix exact_entailment complete surviving_facts invalidate retain \
+    unique_pivot complete_pivot sound_prefix exact_entailment complete surviving_facts invalidate retain \
     dirty_cover finish step_bound revised_under revised_closure pinned_keys \
     pop_one schedule_keys alternative_supports same_supports unique_rank \
     support_lookup replay_reindex deletion_lift deletion_under \
@@ -31,7 +31,7 @@ for lemma in \
         exit 1
     fi
 done
-for check in interval_substitution refinement_chain step_or_missing interval_partition \
+for check in pivot_admission interval_substitution refinement_chain step_or_missing interval_partition \
     dimensional_admission coordinate_arithmetic topological_step grounding_digit; do
     if ! grep -q "^fn $check(" "$knowledge"; then
         printf 'Missing executable knowledge property for %s\n' "$check" >&2
@@ -63,4 +63,4 @@ trap 'rm -rf "$work"' EXIT
 grep -Eq 'verification results:: (3[4-9]|[4-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
 
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
-grep -Eq 'verification results:: (9[89]|[1-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
+grep -Eq 'verification results:: (10[2-9]|1[1-9][0-9]|[2-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
