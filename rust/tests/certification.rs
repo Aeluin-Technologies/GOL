@@ -325,6 +325,8 @@ async fn release_cancellation_poison_and_live_recheck() -> TestResult {
                 Some(r.commitment())
             },
         );
+        fn assert_send<T: Send>(_: &T) {}
+        assert_send(&pending);
         tokio::pin!(pending);
         std::future::poll_fn(|cx| {
             assert!(pending.as_mut().poll(cx).is_pending());
@@ -355,5 +357,59 @@ async fn release_cancellation_poison_and_live_recheck() -> TestResult {
             .is_err()
     );
     assert!(denied.current_label().is_err());
+    Ok(())
+}
+
+#[test]
+fn full_depth_chain_fits_the_exact_envelope_limit() -> TestResult {
+    let rules = (0..4096)
+        .map(|id| Rule::new(RuleId(id), &[Atom(id)], Atom(id + 1)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let db = Snapshot::new(scope(1)?, &[Atom(0)], &rules)?;
+    let bytes = prove(&db)?;
+    assert_eq!(bytes.len(), galadril_ontology::certification::MAX_BYTES);
+    assert!(verify(pin()?, &db, &bytes)?.contains(Atom(4096)));
+    Ok(())
+}
+
+#[test]
+fn previous_sink_and_read_authorization_cannot_be_reused() -> TestResult {
+    let input = snapshot(1, 1)?;
+    let next = snapshot(2, 0)?;
+    let low = Flow::new(Classification::Public);
+    let high = Flow::new(Classification::Restricted);
+    let channel = Connection {
+        purpose: "Review".parse()?,
+        destination: "Internal".parse()?,
+    };
+    let mut guard = Guard {
+        pin: pin()?,
+        snapshot: &input,
+        partition: &low,
+        program: &low,
+        control: &low,
+        sink: &high,
+        connection: &channel,
+    };
+    let mut once = None;
+    let mut ctx = context()?;
+    assert!(
+        guard
+            .evaluate(&mut ctx, &Reference, |_, r| Some(
+                *once.get_or_insert_with(|| r.commitment())
+            ))
+            .is_err()
+    );
+    assert!(ctx.current_label().is_err());
+    let first = guard
+        .evaluate(&mut context()?, &Reference, |_, r| Some(r.commitment()))?;
+    assert_eq!(first.flow(), &high);
+    guard.sink = &low;
+    guard.snapshot = &next;
+    assert!(
+        guard
+            .revise(&mut context()?, &first, |_, r| Some(r.commitment()))
+            .is_err()
+    );
     Ok(())
 }
