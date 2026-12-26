@@ -25,3 +25,5 @@ tests run separately with `cargo test --locked --workspace --all-features -- --i
 - [IFC guarantees and proof boundary](docs/gol_ifc.md#verus-boundary)
 - [Migration and commit map](migration/attestation.md)
 - [BSD 3-Clause license](LICENSE)
+
+The [proof-oriented design](docs/proof-model.md) records the proposed gates and [research review](docs/research.md).

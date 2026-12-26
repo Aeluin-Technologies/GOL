@@ -131,3 +131,39 @@ pub(crate) fn poison_state(state: &mut State) {
 pub(crate) fn is_poisoned_state(state: &State) -> bool {
     state.poisoned
 }
+
+/// Greatest level below both operands. Never use to accumulate observations.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result <= left, result <= right, result == left || result == right,
+))]
+pub(crate) fn meet_level(left: u8, right: u8) -> u8 {
+    if left <= right { left } else { right }
+}
+
+/// Combines the non-numeric components of the flow order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == (compartments && destinations && purposes),
+))]
+pub(crate) fn preserves(
+    compartments: bool,
+    destinations: bool,
+    purposes: bool,
+) -> bool {
+    compartments && destinations && purposes
+}
+
+/// Every route must match its owner and authenticated tenant and have
+/// revision evidence. The host establishes the freshness of that revision.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == (owner && tenant && revision),
+))]
+pub(crate) fn bound_resource(
+    owner: bool,
+    tenant: bool,
+    revision: bool,
+) -> bool {
+    owner && tenant && revision
+}
