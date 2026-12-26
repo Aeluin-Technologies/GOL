@@ -98,6 +98,18 @@ fn grounding_digit(count: usize, width: usize, limit: usize, rank: usize) {
     }
 }
 
+#[verus_verify]
+fn refinement_chain(lo:i64, hi:i64, a:i64, b:i64, x:i64, y:i64, value:i64) {
+    let outer = kernel::covers(lo,hi,a,b);
+    let inner = kernel::covers(a,b,x,y);
+    let direct = kernel::covers(lo,hi,x,y);
+    let admitted = kernel::covers(x,y,value,value);
+    proof! {
+        assert(outer && inner ==> direct);
+        assert(outer && inner && admitted ==> lo <= value && value <= hi);
+    }
+}
+
 verus! {
 
 // The relation is arbitrary. It may include edges inferred from writes,
@@ -654,4 +666,141 @@ proof fn represent(width: Seq<int>, tuple: Seq<int>)
     }
 }
 
+// Names are abstract identities within a checked clause. A tuple position
+// selects a constant rank in the nominal domain assigned to that variable.
+spec fn unique(names: Seq<int>) -> bool {
+    forall |i:int, j:int| 0 <= i < names.len() && 0 <= j < names.len()
+        && #[trigger] names[i] == #[trigger] names[j] ==> i == j
+}
+
+spec fn slot(names: Seq<int>, key: int) -> int {
+    choose |i:int| 0 <= i < names.len() && #[trigger] names[i] == key
+}
+
+proof fn resolve_name(names: Seq<int>, position: int)
+    requires unique(names), 0 <= position < names.len(),
+    ensures slot(names,names[position]) == position,
+{
+    let key = names[position];
+    assert(exists |i:int| 0 <= i < names.len() && #[trigger] names[i] == key);
+    let p = slot(names,key);
+    assert(0 <= p < names.len() && names[p] == key);
+}
+
+proof fn digit_range(width: Seq<int>, tuple: Seq<int>, i: int)
+    requires fits(width,tuple), 0 <= i < width.len(),
+    ensures 0 <= tuple[i] < width[i],
+    decreases width.len()
+{
+    if i < width.len() - 1 {
+        digit_range(width.drop_last(),tuple.drop_last(),i);
+    }
+}
+
+// Source variables at two occurrences keep the same constant rank and
+// domain identity even if distinct domains have the same size.
+proof fn typed_substitution(
+    names: Seq<int>, domains: Seq<int>, width: Seq<int>, rank: int,
+    i: int, j: int, key: int,
+)
+    requires names.len() == domains.len(), names.len() == width.len(),
+        unique(names), positive(width), 0 <= rank < cardinal(width),
+        0 <= i < names.len(), 0 <= j < names.len(),
+        names[i] == key, names[j] == key,
+    ensures slot(names,key) == i, slot(names,key) == j,
+        domains[slot(names,key)] == domains[i], domains[i] == domains[j],
+        0 <= decode(width,rank)[slot(names,key)] < width[i],
+        decode(width,rank)[i] == decode(width,rank)[j],
+{
+    resolve_name(names,i);
+    resolve_name(names,j);
+    enumerate(width,rank);
+    digit_range(width,decode(width,rank),i);
+}
+
+// Independent of ID allocation order. A checked two-way dictionary
+// preserves the conjunction even when literals collapse upon substitution.
+proof fn faithful_premises(
+    required: ISet<int>, known: ISet<int>, key: spec_fn(int) -> int,
+    tuple: spec_fn(int) -> int, body: ISet<int>, facts: ISet<int>,
+)
+    requires
+        forall |t: int| #[trigger] required.contains(t) ==> tuple(key(t)) == t,
+        forall |t: int| #[trigger] known.contains(t) ==> tuple(key(t)) == t,
+        forall |id: int| #[trigger] body.contains(id)
+            == (exists |t:int| #[trigger] required.contains(t) && key(t) == id),
+        forall |id: int| #[trigger] facts.contains(id)
+            == (exists |t:int| #[trigger] known.contains(t) && key(t) == id),
+    ensures required.subset_of(known) == body.subset_of(facts),
+{
+    if required.subset_of(known) {
+        assert forall |id:int| #[trigger] body.contains(id) implies facts.contains(id) by {
+            let t = choose |t:int| #[trigger] required.contains(t) && key(t) == id;
+            assert(known.contains(t));
+            assert(exists |x:int| #[trigger] known.contains(x) && key(x) == id);
+        }
+    }
+    if body.subset_of(facts) {
+        assert forall |t:int| #[trigger] required.contains(t) implies known.contains(t) by {
+            let id = key(t);
+            assert(exists |x:int| #[trigger] required.contains(x) && key(x) == id);
+            assert(body.contains(id));
+            assert(facts.contains(id));
+            let x = choose |x:int| #[trigger] known.contains(x) && key(x) == id;
+            assert(tuple(id) == x);
+            assert(tuple(id) == t);
+        }
+    }
+}
+
+// A restriction is a required compartment, an access obligation, or a
+// forbidden purpose or destination. Union is the restrictive join for
+// all four encodings. Classification has its own increasing coordinate.
+struct Policy {
+    level: u8,
+    guards: ISet<int>,
+}
+
+spec fn preserves(a: Policy, b: Policy) -> bool {
+    a.level <= b.level && a.guards.subset_of(b.guards)
+}
+
+spec fn protected(
+    edge: spec_fn(int,int) -> bool, policy: spec_fn(int) -> Policy,
+) -> bool {
+    forall |a:int, b:int| #[trigger] edge(a,b) ==> preserves(policy(a),policy(b))
+}
+
+// An operational path may carry both data and control. This proof also
+// applies to cyclic field and dispatch graphs without imposing ranks.
+proof fn path_obligations(
+    edge: spec_fn(int,int) -> bool, policy: spec_fn(int) -> Policy, path: Seq<int>,
+)
+    requires protected(edge,policy), walk(edge,path),
+    ensures preserves(policy(path[0]),policy(path.last())),
+    decreases path.len()
+{
+    if path.len() > 1 {
+        let p = path.drop_last();
+        path_obligations(edge,policy,p);
+        assert(p[0] == path[0]);
+        assert(edge(p.last(),path.last()));
+        assert(preserves(policy(p.last()),policy(path.last())));
+    } else {
+        assert(path[0] == path.last());
+    }
+}
+
+proof fn sink_authority(
+    edge: spec_fn(int,int) -> bool, policy: spec_fn(int) -> Policy, path: Seq<int>,
+    active: ISet<int>, clearance: u8,
+)
+    requires protected(edge,policy), walk(edge,path),
+        policy(path.last()).guards.subset_of(active),
+        policy(path.last()).level <= clearance,
+    ensures policy(path[0]).guards.subset_of(active),
+        policy(path[0]).level <= clearance,
+{
+    path_obligations(edge,policy,path);
+}
 } // verus!
