@@ -2,6 +2,11 @@
 # Analyze only the checkout that produced the LCOV recording.
 set -euo pipefail
 out=target/coverage
+# CI uploads this directory even if the new run fails before collecting data.
+if [[ -e "$out" || -L "$out" ]]; then
+    previous=$(mktemp -d target/coverage-previous.XXXXXXXX)
+    mv -- "$out" "$previous/report"
+fi
 mkdir -p "$out"
 inputs=(rust std tools Cargo.lock Cargo.toml rust-toolchain.toml)
 git diff --exit-code HEAD -- "${inputs[@]}"

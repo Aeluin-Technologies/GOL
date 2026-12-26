@@ -1,5 +1,6 @@
 """Regression checks for the pinned Rust coverage pipeline."""
 
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -65,6 +66,63 @@ class CoverageTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "unobserved"),
             ):
                 score(self.root, {self.path}, data, {(self.path, name)})
+
+    def test_internal_rust_path_attributes_are_normalized(self) -> None:
+        from quality import workspace_records
+
+        name = "rust/tests/support/instance_archives.rs"
+        fixture = self.root / name
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text("fn example() {}\n")
+        (self.root / "rust/src/archive").mkdir()
+        alias = "rust/src/archive/../../tests/support/instance_archives.rs"
+        raw = f"SF:{self.root}/{alias}\nDA:1,0\nend_of_record\n"
+        self.assertEqual(
+            workspace_records(self.root, {name}, raw),
+            f"SF:{name}\nDA:1,0\nend_of_record\n",
+        )
+        (self.root / "rust/src/link").symlink_to("archive")
+        for invalid in (
+            raw + raw.replace(alias, name),
+            raw.replace("archive/", "link/"),
+            raw.replace("archive/", "missing/"),
+            raw.replace("rust/src", "rust/../rust/src"),
+            raw.replace("DA:1", "DA:2"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                workspace_records(self.root, {name}, invalid)
+
+    def test_branch_mode_does_not_replace_line_coverage(self) -> None:
+        from quality import workspace_records
+
+        for field in ("BRDA:1,0,1,1", "BRF:2", "BRH:2"):
+            raw = self.record.replace("DA:1,0", f"DA:1,0\n{field}")
+            with (
+                self.subTest(field=field),
+                self.assertRaisesRegex(ValueError, "branch"),
+            ):
+                workspace_records(self.root, {self.path}, raw)
+
+    def test_early_failure_never_republishes_prior_evidence(self) -> None:
+        out = self.root / "target/coverage"
+        out.mkdir(parents=True)
+        (out / "crap.edn").write_text("stale")
+        (out / "lcov.sha256").write_text("stale")
+        script = Path(__file__).with_name("quality.sh").resolve()
+        # Stop on the first Git check, before any network or Cargo invocation.
+        bad_git = self.root / "git"
+        bad_git.write_text("#!/bin/sh\nexit 41\n")
+        bad_git.chmod(0o700)
+        attempt = subprocess.run(
+            ["bash", str(script)],
+            cwd=self.root,
+            env={"PATH": f"{self.root}:/bin:/usr/bin"},
+            check=False,
+        )
+        self.assertEqual(attempt.returncode, 41)
+        self.assertFalse((out / "crap.edn").exists())
+        self.assertFalse((out / "lcov.sha256").exists())
+        self.assertEqual(len(list(out.parent.rglob("crap.edn"))), 1)
 
     def test_ambiguous_or_incomplete_line_evidence_fails(self) -> None:
         from quality import workspace_records

@@ -1,4 +1,4 @@
-"""Score only complete, unambiguous LCOV spans from this Rust checkout."""
+"""Require at least one measured line per scored Rust span, without branch data."""
 
 import re
 import sys
@@ -31,6 +31,11 @@ def check_lines(source: Path, lines: list[str]) -> None:
     count = len(source.read_bytes().splitlines())
     seen: set[int] = set()
     for line in lines:
+        if line.startswith(("BRDA:", "BRF:", "BRH:")) and line not in {
+            "BRF:0",
+            "BRH:0",
+        }:
+            raise ValueError(f"unexpected branch coverage for {source}")
         if not line.startswith("DA:"):
             continue
         counter = re.fullmatch(r"DA:([1-9][0-9]*),[0-9]+", line)
@@ -42,9 +47,29 @@ def check_lines(source: Path, lines: list[str]) -> None:
         seen.add(number)
 
 
+def tracked_path(root: Path, path: Path, sources: set[str]) -> Path:
+    """Resolve Rust path attributes through real directories inside the Rust tree."""
+    boundary = root / "rust"
+    local = path.relative_to(root)
+    candidate = boundary
+    for part in path.relative_to(boundary).parts:
+        if candidate.is_symlink() or not candidate.is_dir():
+            raise ValueError(f"unverified source directory in {local}")
+        if part == "..":
+            if candidate == boundary:
+                raise ValueError(f"source escapes the Rust tree in {local}")
+            candidate = candidate.parent
+        else:
+            candidate /= part
+    canonical = candidate.relative_to(root).as_posix()
+    if canonical not in sources or candidate.is_symlink() or not candidate.is_file():
+        raise ValueError(f"untracked source {local} resolved to {canonical}")
+    return candidate
+
+
 def workspace_records(root: Path, sources: set[str], raw: str) -> str:
     """Keep exact tracked Rust records, without collecting dependency paths."""
-    seen: set[str] = set()
+    seen: dict[str, Path] = {}
     output: list[str] = []
     raw = raw.removesuffix("\n") + "\n"
     for record in raw.split("\nend_of_record\n"):
@@ -58,11 +83,14 @@ def workspace_records(root: Path, sources: set[str], raw: str) -> str:
         path = root / lines[0][3:]
         if not path.is_relative_to(root / "rust"):
             continue
-        name = path.relative_to(root).as_posix()
-        if name not in sources or name in seen or path.resolve() != path:
-            raise ValueError(f"untracked, duplicate or aliased source {name}")
-        seen.add(name)
-        check_lines(path, lines[1:])
+        tracked = tracked_path(root, path, sources)
+        name = tracked.relative_to(root).as_posix()
+        if name in seen:
+            raise ValueError(
+                f"duplicate source {name} via {seen[name]} and {path.relative_to(root)}"
+            )
+        seen[name] = path.relative_to(root)
+        check_lines(tracked, lines[1:])
         output.extend((f"SF:{name}", *lines[1:], "end_of_record"))
     if not raw.endswith("\nend_of_record\n"):
         raise ValueError("truncated LCOV source record")
