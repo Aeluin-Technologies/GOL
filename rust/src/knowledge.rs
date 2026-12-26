@@ -3,6 +3,8 @@
 //! The caller resolves the pinned catalog and authenticates the complete
 //! partition. These mathematical operations make no network or policy calls.
 
+#[cfg(feature = "archive")]
+mod domain;
 mod foundation;
 mod history;
 mod measurement;
@@ -12,6 +14,8 @@ mod nominal;
 mod protected;
 #[cfg(feature = "archive")]
 mod records;
+#[cfg(feature = "archive")]
+pub use domain::{DomainCode, DomainInput, DomainManifest, FiniteDomain};
 pub use foundation::{
     Event, Identity, Individual, Participation, Quality, Situation,
 };
@@ -61,3 +65,6 @@ pub fn standard_sources() -> [crate::syntax::Source<'static>; 4] {
 
 #[cfg(all(test, feature = "archive"))]
 mod nominal_read_view;
+
+#[cfg(all(test, feature = "archive"))]
+mod finite_domain;

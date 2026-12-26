@@ -47,7 +47,7 @@ impl Partition {
 pub struct Dependency {
     partition: Partition,
     obligation: [u8; 32],
-    flow: Flow,
+    pub(super) flow: Flow,
 }
 
 impl Dependency {
@@ -128,7 +128,7 @@ pub struct Gate<'a> {
 }
 
 impl Gate<'_> {
-    fn review<'a, T>(
+    pub(super) fn review<'a, T>(
         &self,
         context: &mut Computation,
         inputs: impl IntoIterator<Item = &'a Dependency>,
