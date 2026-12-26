@@ -287,6 +287,36 @@ fn rejects_stale_pins_cycles_shadowing_and_excessive_aliases() -> TestResult {
 }
 
 #[test]
+fn rejects_aliases_shadowing_open_templates_and_primitives() -> TestResult {
+    let schema = Schema::compile(&format!(
+        "{TYPES} record Unused<T: i64> @requires(unused.read) {{ value: T; }}"
+    ))?;
+    let target = list(&schema, "Percent", 4)?;
+    for name in ["Unused", "String"] {
+        let mut module = Ontology::new(schema.module().clone());
+        module.declare(
+            name.parse()?,
+            Declaration::TypeAlias(TypeAlias::new(list(&schema, "High", 2)?)),
+        )?;
+        let source = TypeRef::Named(schema.module().reference(name.parse()?));
+        assert!(
+            matches!(
+                ListView::check(
+                    &schema,
+                    &module,
+                    &source,
+                    &target,
+                    ListPosition::Read
+                ),
+                Err(crate::shapes::Error::Reference)
+            ),
+            "accepted alias shadowing {name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn observation_budgets_are_independent_of_declared_maximum() -> TestResult {
     let schema = Schema::compile(TYPES)?;
     let module = Ontology::new(schema.module().clone());

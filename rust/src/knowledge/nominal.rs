@@ -173,7 +173,7 @@ fn resolve_list<'a>(
                 let name = symbol.key().name().as_str();
                 match module.resolve_local(symbol) {
                     Some(Declaration::TypeAlias(alias))
-                        if schema.requirements(name).is_err() =>
+                        if !schema.contains_type_name(name) =>
                     {
                         if !path.insert(symbol) {
                             return Err(Error::Uninhabited);
