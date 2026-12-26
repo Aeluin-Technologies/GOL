@@ -1529,6 +1529,35 @@ proof fn dictionary_inverse(d:Dictionary, id:int)
     assert(id == p);
 }
 
+/// Abstract finite projection. Integers stand for canonical key identities
+/// with equality preserved. The adapter must supply both round trips, unique
+/// observed keys and complete enumeration, including the empty dictionary.
+/// This lemma does not establish those premises for a concrete container.
+proof fn projection_injective(
+    keys: Seq<int>, forward: Seq<int>, inverse: Seq<int>,
+    index: spec_fn(int) -> int, i: int, j: int,
+)
+    requires
+        keys.len() == forward.len(),
+        keys.len() == inverse.len(),
+        keys.no_duplicates(),
+        forall |k: int| 0 <= k < keys.len() ==> (
+            0 <= #[trigger] forward[k] < inverse.len() &&
+            inverse[forward[k]] == keys[k] && index(keys[k]) == forward[k]),
+        forall |k: int| 0 <= k < inverse.len() ==> index(#[trigger] inverse[k]) == k,
+        0 <= i < keys.len(), 0 <= j < keys.len(), i != j,
+    ensures
+        forward[i] != forward[j],
+        inverse[i] != inverse[j],
+        index(keys[i]) != index(keys[j]),
+{
+    assert(keys[i] != keys[j]);
+    assert(inverse[forward[i]] == keys[i]);
+    assert(inverse[forward[j]] == keys[j]);
+    assert(index(inverse[i]) == i);
+    assert(index(inverse[j]) == j);
+}
+
 spec fn resolve(v:Variables, n:int, l:Literal) -> Ground {
     Ground {
         predicate: l.predicate,

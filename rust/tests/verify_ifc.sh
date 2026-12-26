@@ -22,7 +22,7 @@ for lemma in \
     support_lookup replay_reindex deletion_lift deletion_under \
     enumerate represent resolve_name typed_substitution faithful_premises \
     table_binding checked_binding repeated_occurrence repeated_witness \
-    dictionary_inverse match_resolution audit_premise audited_grounding \
+    dictionary_inverse projection_injective match_resolution audit_premise audited_grounding \
     exact_body audited_instance lex_rank exhaustive_origins \
     no_operational_cycle path_obligations sink_authority no_resurrection \
     historical_stability affine_coordinates; do
@@ -63,4 +63,4 @@ trap 'rm -rf "$work"' EXIT
 grep -Eq 'verification results:: (3[4-9]|[4-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
 
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
-grep -Eq 'verification results:: (10[6-9]|1[1-9][0-9]|[2-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
+grep -Eq 'verification results:: (10[7-9]|1[1-9][0-9]|[2-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
