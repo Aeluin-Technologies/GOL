@@ -13,6 +13,8 @@ use crate::knowledge::{
 };
 use crate::rules::MAX_DOMAIN;
 
+#[cfg(test)]
+mod batches;
 mod lowering;
 mod repair;
 #[cfg(test)]
