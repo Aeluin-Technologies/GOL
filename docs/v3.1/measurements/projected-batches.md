@@ -83,3 +83,34 @@ case medians and regressions without treating refusals as fast successes.
 No strategy is enabled in the engine. A production change would need
 contract parity including cumulative budgets, fresh authorization, replay,
 cancellation and representative workload benefits.
+
+## Reproduction
+
+The test harness is in Rust commit `32a2cf1acbcc5d252570da5f5a0e8c2abf37884b`.
+Keep the [collector](projected-batches.py) from this documentation checkout
+and build that commit in an isolated worktree. The following commands
+require uv with Python 3.10+ and Linux or macOS. Replace RELEASE_BINARY with
+the exact path printed by Cargo. The collector refuses to overwrite a file.
+
+```sh
+script="$PWD/docs/v3.1/measurements/projected-batches.py"
+git worktree add --detach ../gol-batches 32a2cf1acbcc5d252570da5f5a0e8c2abf37884b
+cd ../gol-batches
+CARGO_INCREMENTAL=0 cargo test --release --no-run --locked \
+    -p galadril-ontology --no-default-features --features archive --lib
+uv run --no-project --isolated python "$script" collect dev RELEASE_BINARY dev.csv
+uv run --no-project --isolated python "$script" check dev dev.csv
+```
+
+For validation substitute `validation` and `validation.csv` in the last two
+commands after freezing the routing rule. The optional `smoke` cohort covers
+two small graphs and exercises the collection code without opening either
+measurement cohort. The default Rust test runs this smoke cohort.
+
+The CSV has one row per trial. Each process's peak RSS from wait4 is repeated
+on all its rows. Count this field once per run. Remaining work and bytes are
+the balances after the predecessor. Each arm's phase and total counters
+start from that balance. A predecessor refusal has no timed successor,
+so all successor fields are zero except its status. The checker validates
+ordered cohort membership, edit counts, timing and budget bounds, statuses
+and repeatability of all logical counters across trials.
