@@ -94,3 +94,8 @@ required-features = ["archive"]
 [[example]]
 name = "scalar_probe"
 required-features = ["parser", "authorization"]
+
+[[example]]
+name = "knowledge_scaling"
+required-features = ["archive"]
+test = true
