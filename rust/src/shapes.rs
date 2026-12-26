@@ -201,6 +201,21 @@ impl Schema {
         )
     }
 
+    /// Enumerates every declared policy in nominal order, including unused
+    /// templates. Use during admission to resolve guards and check authority.
+    /// Built-in primitives have no authored policies.
+    pub fn policies(&self) -> impl Iterator<Item = &Requirements> {
+        self.declarations
+            .values()
+            .map(|declaration| &declaration.policy)
+    }
+
+    /// Enumerates the effective floor of each ground type in name order.
+    /// This includes primitives and interfaces but excludes open templates.
+    pub fn floors(&self) -> impl Iterator<Item = (&Name, &Requirements)> {
+        self.requirements.iter()
+    }
+
     /// Includes all statically reachable members, discriminators, possible
     /// implementations and generic arguments before dispatch or inspection.
     ///
