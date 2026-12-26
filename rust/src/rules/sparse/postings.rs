@@ -1,101 +1,137 @@
-//! Rebuild positional transposes from exact supports. References cannot
-//! outlive their model or be carried into a sibling revision.
+//! Dense positional transposes. Handles are local to the immutable model
+//! that owns the index. Row and origin order are the model's canonical map
+//! and set orders. Replacing a step never changes either order.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use super::{Candidate, Error, Meter, Origin, Schema, Step, Tuple};
+use super::{Candidate, Error, Meter, Origin, Schema, Tuple};
 use crate::rules::{Literal, Term};
 
+mod rank;
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
-pub(super) struct Postings<'a> {
-    reverse: BTreeMap<&'a Tuple, BTreeSet<(&'a Origin, usize)>>,
-    incoming: BTreeMap<&'a Tuple, BTreeSet<&'a Origin>>,
-    targets: BTreeMap<&'a Origin, (&'a Tuple, usize)>,
+pub(super) struct Postings {
+    reverse: Vec<Vec<(usize, usize)>>,
+    incoming: Vec<Vec<usize>>,
+    targets: Vec<Target>,
 }
 
-pub(super) struct Damage<'a> {
-    pub(super) dirty: BTreeSet<&'a Tuple>,
-    pub(super) marked: BTreeSet<&'a Origin>,
-    pub(super) reseed: BTreeSet<&'a Tuple>,
+struct Target {
+    head: usize,
+    width: usize,
 }
 
-impl<'a> Postings<'a> {
+#[derive(Default)]
+pub(super) struct Damage {
+    pub(super) dirty: BTreeSet<usize>,
+    pub(super) marked: BTreeSet<usize>,
+    pub(super) reseed: BTreeSet<usize>,
+}
+
+impl Postings {
     pub(super) fn build(
         schema: &Schema,
-        model: &'a Candidate,
+        model: &Candidate,
         meter: &mut Meter<'_>,
     ) -> Result<Self, Error> {
-        let mut index = Self::default();
-        for origin in &model.supports {
+        meter.reserve(0, model.rows.len(), 256)?;
+        let rows = model.rows.keys().collect::<Vec<_>>();
+        let mut index = Self {
+            incoming: vec![Vec::new(); rows.len()],
+            reverse: vec![Vec::new(); rows.len()],
+            targets: Vec::new(),
+        };
+        for (id, origin) in model.supports.iter().enumerate() {
             meter.charge()?;
             let rule =
                 schema.clauses.get(origin.rule()).ok_or(Error::Fidelity)?;
             meter.reserve(768, rule.body.len(), 512)?;
-            let target = ground(&rule.head, origin, model)?;
-            index.targets.insert(origin, (target, rule.body.len()));
-            index.incoming.entry(target).or_default().insert(origin);
+            let head = ground(&rule.head, origin, &rows)?;
+            index.targets.push(Target {
+                head,
+                width: rule.body.len(),
+            });
+            index
+                .incoming
+                .get_mut(head)
+                .ok_or(Error::Fidelity)?
+                .push(id);
             for (position, literal) in rule.body.iter().enumerate() {
                 meter.charge()?;
-                let premise = ground(literal, origin, model)?;
+                let row = ground(literal, origin, &rows)?;
                 index
                     .reverse
-                    .entry(premise)
-                    .or_default()
-                    .insert((origin, position));
+                    .get_mut(row)
+                    .ok_or(Error::Fidelity)?
+                    .push((id, position));
             }
         }
         Ok(index)
     }
 
-    /// Check coverage by source position and exact cardinality. A duplicate
-    /// normalized premise still needs a distinct activation for each slot.
+    /// Check every handle against a separately reconstructed signed tuple.
+    /// Strict ordering excludes repeated positions. Equal total cardinality
+    /// then proves coverage even for coincident ground premises.
     pub(super) fn verify(
         &self,
         schema: &Schema,
         model: &Candidate,
         meter: &mut Meter<'_>,
     ) -> Result<(), Error> {
-        let mut remaining = 0usize;
-        for entries in self.reverse.values() {
-            meter.charge()?;
-            remaining =
-                remaining.checked_add(entries.len()).ok_or(Error::Limit)?;
-        }
-        let mut producers = 0usize;
-        for entries in self.incoming.values() {
-            meter.charge()?;
-            producers =
-                producers.checked_add(entries.len()).ok_or(Error::Limit)?;
-        }
-        if producers != model.supports.len() || self.targets.len() != producers
+        if self.reverse.len() != model.rows.len() ||
+            self.incoming.len() != model.rows.len() ||
+            self.targets.len() != model.supports.len()
         {
             return Err(Error::Fidelity);
         }
-        for key in &model.supports {
+        let keys = model.supports.iter().collect::<Vec<_>>();
+        let remaining = self.verify_heads(schema, model, &keys, meter)?;
+        self.verify_premises(schema, model, &keys, remaining, meter)
+    }
+
+    fn verify_heads(
+        &self,
+        schema: &Schema,
+        model: &Candidate,
+        keys: &[&Origin],
+        meter: &mut Meter<'_>,
+    ) -> Result<usize, Error> {
+        let mut remaining = 0usize;
+        let mut producers = 0usize;
+        for (row, tuple) in model.rows.keys().enumerate() {
             meter.charge()?;
-            let rule =
-                schema.clauses.get(key.rule()).ok_or(Error::Fidelity)?;
-            let target =
-                &super::checker::reconstruct(&rule.head, key.bindings())?;
-            if self.targets.get(key) != Some(&(target, rule.body.len())) ||
-                !self
-                    .incoming
-                    .get(target)
-                    .is_some_and(|set| set.contains(key))
-            {
-                return Err(Error::Fidelity);
-            }
-            for (slot, literal) in rule.body.iter().enumerate() {
+            let incoming = self.incoming.get(row).ok_or(Error::Fidelity)?;
+            for id in ordered(incoming) {
                 meter.charge()?;
-                let premise =
-                    &super::checker::reconstruct(literal, key.bindings())?;
-                if !self
-                    .reverse
-                    .get(premise)
-                    .is_some_and(|set| set.contains(&(key, slot)))
-                {
-                    return Err(Error::Fidelity);
-                }
+                let width = self.check_head(schema, keys, *id?, row, tuple)?;
+                remaining =
+                    remaining.checked_add(width).ok_or(Error::Limit)?;
+                producers = producers.checked_add(1).ok_or(Error::Limit)?;
+            }
+        }
+        if producers != keys.len() {
+            return Err(Error::Fidelity);
+        }
+        Ok(remaining)
+    }
+
+    fn verify_premises(
+        &self,
+        schema: &Schema,
+        model: &Candidate,
+        keys: &[&Origin],
+        mut remaining: usize,
+        meter: &mut Meter<'_>,
+    ) -> Result<(), Error> {
+        for (tuple, entries) in model.rows.keys().zip(&self.reverse) {
+            meter.charge()?;
+            for entry in ordered(entries) {
+                meter.charge()?;
+                let &(id, slot) = entry?;
+                let key = keys.get(id).ok_or(Error::Fidelity)?;
+                check_position(schema, key, slot, tuple)?;
                 remaining = remaining.checked_sub(1).ok_or(Error::Fidelity)?;
             }
         }
@@ -105,158 +141,113 @@ impl<'a> Postings<'a> {
         Ok(())
     }
 
+    fn check_head(
+        &self,
+        schema: &Schema,
+        keys: &[&Origin],
+        id: usize,
+        row: usize,
+        tuple: &Tuple,
+    ) -> Result<usize, Error> {
+        let target = self.targets.get(id).ok_or(Error::Fidelity)?;
+        let key = keys.get(id).ok_or(Error::Fidelity)?;
+        let rule = schema.clauses.get(key.rule()).ok_or(Error::Fidelity)?;
+        if target.head != row ||
+            target.width != rule.body.len() ||
+            &super::checker::reconstruct(&rule.head, key.bindings())? !=
+                tuple
+        {
+            return Err(Error::Fidelity);
+        }
+        Ok(target.width)
+    }
+
     pub(super) fn damage(
         &self,
-        removed: impl Iterator<Item = &'a Tuple>,
+        mut pending: Vec<usize>,
         meter: &mut Meter<'_>,
-    ) -> Result<Damage<'a>, Error> {
-        let mut dirty = BTreeSet::new();
-        let mut pending = Vec::new();
-        for row in removed {
-            meter.charge()?;
-            dirty.insert(row);
-            pending.push(row);
-        }
-        let mut marked = BTreeSet::new();
+    ) -> Result<Damage, Error> {
+        let mut damage = Damage::default();
+        damage.dirty.extend(pending.iter().copied());
         while let Some(row) = pending.pop() {
             meter.charge()?;
-            for &(origin, _) in self.reverse.get(row).into_iter().flatten() {
+            for &(origin, _) in self.reverse.get(row).ok_or(Error::Fidelity)? {
                 meter.charge()?;
-                if marked.insert(origin) {
-                    let &(head, _) =
-                        self.targets.get(origin).ok_or(Error::Fidelity)?;
-                    if dirty.insert(head) {
+                if damage.marked.insert(origin) {
+                    let head =
+                        self.targets.get(origin).ok_or(Error::Fidelity)?.head;
+                    if damage.dirty.insert(head) {
                         pending.push(head);
                     }
                 }
             }
         }
-        let mut reseed = BTreeSet::new();
-        for &row in &dirty {
+        for &row in &damage.dirty {
             meter.charge()?;
-            for producer in self.incoming.get(row).into_iter().flatten() {
+            for producer in self.incoming.get(row).ok_or(Error::Fidelity)? {
                 meter.charge()?;
-                if !marked.contains(producer) {
-                    reseed.insert(row);
+                if !damage.marked.contains(producer) {
+                    damage.reseed.insert(row);
                     break;
                 }
             }
         }
-        Ok(Damage {
-            dirty,
-            marked,
-            reseed,
-        })
-    }
-
-    /// The last activation occurs at the maximum premise rank. Buffer
-    /// proposals for an entire level before advancing to resolve equal ties.
-    pub(super) fn rank(
-        mut self,
-        facts: &[Tuple],
-        meter: &mut Meter<'_>,
-    ) -> Result<BTreeMap<Tuple, Step>, Error> {
-        let mut rows = BTreeMap::new();
-        let mut frontier = Vec::new();
-        for fact in facts {
-            meter.charge()?;
-            rows.insert(
-                fact.clone(),
-                Step {
-                    depth: 0,
-                    witness: None,
-                },
-            );
-            frontier.push(fact);
-        }
-        let mut depth = 0usize;
-        while !frontier.is_empty() {
-            depth = depth.checked_add(1).ok_or(Error::Limit)?;
-            let mut next = BTreeMap::<&Tuple, &Origin>::new();
-            for premise in frontier.drain(..) {
-                meter.charge()?;
-                for &(origin, _) in
-                    self.reverse.get(premise).into_iter().flatten()
-                {
-                    meter.charge()?;
-                    let (target, count) =
-                        self.targets.get_mut(origin).ok_or(Error::Fidelity)?;
-                    *count = count.checked_sub(1).ok_or(Error::Fidelity)?;
-                    if *count == 0 && !rows.contains_key(*target) {
-                        let best = next.entry(*target).or_insert(origin);
-                        *best = (*best).min(origin);
-                    }
-                }
-            }
-            for (row, witness) in next {
-                meter.charge()?;
-                rows.insert(
-                    row.clone(),
-                    Step {
-                        depth,
-                        witness: Some(witness.clone()),
-                    },
-                );
-                frontier.push(row);
-            }
-        }
-        Ok(rows)
+        Ok(damage)
     }
 }
 
-fn ground<'a>(
+fn ordered<T: Ord>(entries: &[T]) -> impl Iterator<Item = Result<&T, Error>> {
+    let mut previous = None;
+    entries.iter().map(move |entry| {
+        if previous.replace(entry).is_some_and(|last| last >= entry) {
+            Err(Error::Fidelity)
+        } else {
+            Ok(entry)
+        }
+    })
+}
+
+fn check_position(
+    schema: &Schema,
+    key: &Origin,
+    slot: usize,
+    tuple: &Tuple,
+) -> Result<(), Error> {
+    let rule = schema.clauses.get(key.rule()).ok_or(Error::Fidelity)?;
+    let literal = rule.body.iter().nth(slot).ok_or(Error::Fidelity)?;
+    if &super::checker::reconstruct(literal, key.bindings())? != tuple {
+        return Err(Error::Fidelity);
+    }
+    Ok(())
+}
+
+fn ground(
     literal: &Literal,
     key: &Origin,
-    model: &'a Candidate,
-) -> Result<&'a Tuple, Error> {
-    let tuple = Tuple {
-        predicate: literal.predicate.clone(),
-        polarity: literal.polarity,
-        values: literal
-            .arguments
-            .iter()
-            .map(|term| match term {
-                Term::Constant(c) => Ok(c.clone()),
-                Term::Variable(v) => {
-                    key.bindings.get(v).cloned().ok_or(Error::Fidelity)
-                },
+    rows: &[&Tuple],
+) -> Result<usize, Error> {
+    // Resolve once into the parser-bounded arity buffer. Compare by
+    // Tuple's derived order, including polarity after all arguments.
+    let mut values = [""; crate::rules::MAX_ARITY];
+    let arguments = values
+        .get_mut(..literal.arguments.len())
+        .ok_or(Error::Fidelity)?;
+    for (slot, term) in arguments.iter_mut().zip(&literal.arguments) {
+        *slot = match term {
+            Term::Constant(c) => c,
+            Term::Variable(v) => key.bindings.get(v).ok_or(Error::Fidelity)?,
+        };
+    }
+    rows.binary_search_by(|row| {
+        row.predicate
+            .cmp(&literal.predicate)
+            .then_with(|| {
+                row.values
+                    .iter()
+                    .map(String::as_str)
+                    .cmp(arguments.iter().copied())
             })
-            .collect::<Result<_, _>>()?,
-    };
-    model
-        .rows
-        .get_key_value(&tuple)
-        .map(|(row, _)| row)
-        .ok_or(Error::Fidelity)
-}
-
-#[test]
-fn maintained_prefix_rejects_lost_coincident_posting() -> Result<(), Error> {
-    use super::{LOGICAL_BYTES, Polarity, SparseProgram, WORK};
-    let program = SparseProgram::compile(
-        "domain N = A; input E(N,N); output R(N,N); rule pair: R(?x,?y) :- E(?x,?y), E(?y,?x);",
-    )?;
-    let fact = program.input("E", &["A", "A"], Polarity::Support)?;
-    let model = program.solve(std::slice::from_ref(&fact), &|| false)?;
-    let mut meter = Meter {
-        remaining: WORK,
-        bytes: LOGICAL_BYTES,
-        cancelled: &|| false,
-    };
-    let mut graph = Postings::build(&program.schema, &model, &mut meter)?;
-    graph.verify(&program.schema, &model, &mut meter)?;
-    let positions = graph.reverse.get_mut(&fact).ok_or(Error::Fidelity)?;
-    assert_eq!(positions.len(), 2);
-    let (key, slot) = positions.pop_last().ok_or(Error::Fidelity)?;
-    assert_eq!(slot, 1);
-    assert_eq!(
-        graph.verify(&program.schema, &model, &mut meter),
-        Err(Error::Fidelity)
-    );
-    graph.reverse.entry(&fact).or_default().insert((key, 2));
-    assert_eq!(
-        graph.verify(&program.schema, &model, &mut meter),
-        Err(Error::Fidelity)
-    );
-    Ok(())
+            .then_with(|| row.polarity.cmp(&literal.polarity))
+    })
+    .map_err(|_| Error::Fidelity)
 }
