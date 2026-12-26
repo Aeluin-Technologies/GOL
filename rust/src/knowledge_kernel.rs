@@ -272,6 +272,19 @@ mod transition_tests {
     use super::*;
 
     #[test]
+    fn retained_premise_requires_descent_only_on_the_witness() {
+        for depth in [0, 1, usize::MAX] {
+            for head in [None, Some(0), Some(1), Some(usize::MAX)] {
+                assert!(!retained_premise(false, depth, head));
+                assert_eq!(
+                    retained_premise(true, depth, head),
+                    head.is_none_or(|rank| rank > depth)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn delta_owner_requires_the_first_arrival_at_this_round() {
         for position in 0..4 {
             for pivot in 0..4 {
@@ -409,4 +422,26 @@ pub(crate) fn delta_member(
     } else {
         depth <= round
     }
+}
+
+/// Only the chosen witness requires a strictly lower predecessor.
+/// Alternative origins may be cyclic but require every premise to survive.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (retained && match witness_depth {
+        Some(head) => depth < head,
+        None => true,
+    }),
+))]
+pub(crate) fn retained_premise(
+    retained: bool,
+    depth: usize,
+    witness_depth: Option<usize>,
+) -> bool {
+    retained &&
+        match witness_depth {
+            Some(head) => depth < head,
+            None => true,
+        }
 }

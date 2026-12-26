@@ -8,6 +8,17 @@ mod kernel;
 
 fn main() {}
 
+#[verus_verify]
+fn survivor_step(depth: usize, head: usize, alive: bool) {
+    let witness = kernel::retained_premise(alive, depth, Some(head));
+    let alternative = kernel::retained_premise(alive, depth, None);
+    proof! {
+        assert(witness ==> alternative && depth < head);
+        assert(alternative == alive);
+        assert(alternative && depth < head ==> witness);
+    }
+}
+
 /// Every populated role fits the maximum occurrence stream and its 54
 /// pages plus one partial page for the header. Empty streams bypass this
 /// decision and must have neither a header nor a manifest.
@@ -1969,6 +1980,51 @@ proof fn equality_order(ranks:Seq<int>, first:int, last:int)
     assert(ranks[last-1] < ranks[last]);
     if first < last-1 {
         equality_order(ranks,first,last-1);
+    }
+}
+// Premises of retained canonical witnesses descend in the predecessor's
+// checked ranks. No condition on unrelated alternative origins is needed.
+spec fn anchored(facts:ISet<int>, rules:ISet<Rule>, kept:ISet<int>,
+    depth:spec_fn(int) -> nat, witness:spec_fn(int) -> Rule) -> bool {
+    forall |x:int| #[trigger] kept.contains(x) && !facts.contains(x) ==>
+        rules.contains(witness(x)) && witness(x).head == x &&
+        (forall |y:int| #[trigger] witness(x).body.contains(y) ==>
+            kept.contains(y) && depth(y) < depth(x))
+}
+
+proof fn survivor_sound(facts:ISet<int>, rules:ISet<Rule>, kept:ISet<int>,
+    depth:spec_fn(int) -> nat, witness:spec_fn(int) -> Rule, m:ISet<int>, x:int)
+    requires anchored(facts,rules,kept,depth,witness),
+        model(facts,rules,m), kept.contains(x),
+    ensures m.contains(x),
+    decreases depth(x),
+{
+    if !facts.contains(x) {
+        let r = witness(x);
+        assert(rules.contains(r));
+        assert forall |y:int| #[trigger] r.body.contains(y) implies m.contains(y) by {
+            survivor_sound(facts,rules,kept,depth,witness,m,y);
+        }
+        assert(r.body.subset_of(m));
+    }
+}
+
+// If the old model covers S and every enabled origin with premises in S
+// has its head in S, the empty fresh frontier certifies the least model.
+proof fn empty_frontier(facts:ISet<int>, rules:ISet<Rule>, kept:ISet<int>,
+    depth:spec_fn(int) -> nat, witness:spec_fn(int) -> Rule, old:ISet<int>, m:ISet<int>)
+    requires anchored(facts,rules,kept,depth,witness), model(facts,rules,m),
+        facts.subset_of(kept), kept.subset_of(old),
+        forall |r:Rule| #[trigger] rules.contains(r) && r.body.subset_of(old)
+            && r.body.subset_of(kept) ==> kept.contains(r.head),
+    ensures model(facts,rules,kept), kept.subset_of(m),
+{
+    assert forall |x:int| #[trigger] kept.contains(x) implies m.contains(x) by {
+        survivor_sound(facts,rules,kept,depth,witness,m,x);
+    }
+    assert forall |r:Rule| #[trigger] rules.contains(r) && r.body.subset_of(kept)
+        implies kept.contains(r.head) by {
+        assert(r.body.subset_of(old));
     }
 }
 } // verus!

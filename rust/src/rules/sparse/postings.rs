@@ -221,7 +221,7 @@ fn check_position(
     Ok(())
 }
 
-fn ground(
+pub(super) fn ground(
     literal: &Literal,
     key: &Origin,
     rows: &[&Tuple],
