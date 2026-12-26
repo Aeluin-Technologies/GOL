@@ -56,6 +56,9 @@ fn mutual_plugins_need_not_form_an_operational_cycle() -> TestResult {
         .ok_or("missing action")?;
     assert_eq!(save.flow.classification, Classification::Internal);
     assert_eq!(save.obligations.len(), 5);
+    assert_eq!(save.ancestors.len(), 2);
+    assert_eq!(save.obligation.as_str(), "record.use");
+    assert!(save.ancestors.contains(&"capture.acquire".parse()?));
     assert!(save.obligations.contains(&"camera.use".parse()?));
     assert_eq!(
         linked.canonical_bytes()?,
@@ -279,5 +282,74 @@ fn every_three_action_graph_agrees_with_a_permutation_oracle() -> TestResult {
             "mask {mask}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn live_checks_include_actual_control_and_are_never_cached() -> TestResult {
+    use galadril_ontology::authorization::{Clearance, Computation, Flow};
+    let plan = Plan::compile(&complete(), None)?;
+    let action = "review.inspect".parse()?;
+    let mut context = Computation::from_inputs(
+        Clearance::new(Classification::Restricted),
+        Flow::new(Classification::Public),
+    )?;
+    plan.check_action(&action, &mut context, |_, _, step| {
+        step.obligations
+            .iter()
+            .any(|name| name.as_str() == "camera.use")
+    })?;
+    assert_eq!(
+        context.current_label()?.classification,
+        Classification::Internal
+    );
+    assert!(
+        plan.check_action(&action, &mut context, |_, _, _| false)
+            .is_err()
+    );
+    assert!(context.current_label().is_err());
+    assert!(
+        plan.check_action(&action, &mut context, |_, _, _| true)
+            .is_err()
+    );
+    let mut other = Computation::from_inputs(
+        Clearance::new(Classification::Restricted),
+        Flow::new(Classification::Confidential),
+    )?;
+    let mut invoked = false;
+    assert!(
+        plan.check_action(&action, &mut other, |_, _, _| {
+            invoked = true;
+            true
+        })
+        .is_err()
+    );
+    assert!(!invoked);
+    assert!(other.current_label().is_err());
+    Ok(())
+}
+
+#[test]
+fn normalized_restrictions_and_wire_layout_are_stable() -> TestResult {
+    let source = PRODUCER
+        .replace("sensor.read", "sensor.read purpose quality destination lab");
+    let other = PRODUCER
+        .replace("sensor.read", "sensor.read destination lab purpose quality");
+    let plan = Plan::compile(&source, None)?;
+    let bytes = plan.canonical_bytes()?;
+    assert_eq!(bytes, Plan::compile(&other, None)?.canonical_bytes()?);
+    let canonical = concat!(
+        "action capture.acquire uses camera at lab for quality label Internal requires camera.use;\n",
+        "plugin capture version \"1.0.0\";\n",
+        "port sensor.raw : i64 version \"1.0.0\" label Internal requires sensor.read destination lab purpose quality;\n",
+        "write capture.acquire to sensor.raw as i64 version \"1.0.0\";\n",
+    );
+    let mut fixture = b"GOLM\x01".to_vec();
+    fixture.extend_from_slice(&u32::try_from(canonical.len())?.to_be_bytes());
+    fixture.extend_from_slice(canonical.as_bytes());
+    fixture.extend_from_slice(b"\0capture.acquire\0");
+    assert_eq!(bytes, fixture);
+    assert_eq!(plan, Plan::from_bytes(&fixture, None)?);
+    assert_eq!(plan.schema_digest(), None);
     Ok(())
 }
