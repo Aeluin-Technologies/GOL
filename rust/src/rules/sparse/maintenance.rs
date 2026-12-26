@@ -24,6 +24,10 @@ pub(super) struct Revision<'a> {
     pub(super) model: Candidate,
     #[cfg(test)]
     pub(super) generator_work: usize,
+    #[cfg(test)]
+    pub(super) rank_work: usize,
+    #[cfg(test)]
+    pub(super) replay_work: usize,
 }
 
 impl SparseProgram {
@@ -79,6 +83,10 @@ impl SparseProgram {
             model: Candidate::default(),
             #[cfg(test)]
             generator_work: 0,
+            #[cfg(test)]
+            rank_work: 0,
+            #[cfg(test)]
+            replay_work: 0,
         }
     }
 }
@@ -122,6 +130,8 @@ impl Revision<'_> {
         let generator_work =
             before.checked_sub(meter.remaining).ok_or(Error::Limit)?;
 
+        #[cfg(test)]
+        let rank_start = meter.remaining;
         let graph = Postings::build(&self.program.schema, &model, meter)?;
         graph.verify(&self.program.schema, &model, meter)?;
         let ranked = graph.rank(&facts, meter)?;
@@ -129,6 +139,8 @@ impl Revision<'_> {
             return Err(Error::Fidelity);
         }
         model.rows = ranked;
+        #[cfg(test)]
+        let replay_start = meter.remaining;
         verify_cut(number, &history, &facts, meter)?;
         checker::verify(&self.program.schema, &facts, &model, meter)?;
         meter.charge()?;
@@ -140,6 +152,14 @@ impl Revision<'_> {
             model,
             #[cfg(test)]
             generator_work,
+            #[cfg(test)]
+            rank_work: rank_start
+                .checked_sub(replay_start)
+                .ok_or(Error::Limit)?,
+            #[cfg(test)]
+            replay_work: replay_start
+                .checked_sub(meter.remaining)
+                .ok_or(Error::Limit)?,
         })
     }
 

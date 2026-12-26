@@ -554,6 +554,8 @@ fn maintained_prefix_dispatch_avoids_disconnected_joins() -> Test {
     }
     let initial = program.empty_revision().apply(&batch, &mut meter)?;
     let edit = [(9, Some(program.input("Other", &["C"], Support)?))];
+    let before_work = meter.remaining;
+    let before_bytes = meter.bytes;
     let updated = initial.apply(&edit, &mut meter)?;
     let mut cold_meter = revision_meter();
     let cold =
@@ -562,6 +564,17 @@ fn maintained_prefix_dispatch_avoids_disconnected_joins() -> Test {
     assert_eq!(cold.rows, updated.model.rows);
     assert_eq!(cold.supports, updated.model.supports);
     assert!(updated.generator_work > 0 && updated.generator_work < cold_work);
+    let total = before_work - meter.remaining;
+    let bytes = before_bytes - meter.bytes;
+    assert!(updated.rank_work > 0 && updated.replay_work > 0);
+    assert!(
+        total >
+            updated.generator_work + updated.rank_work + updated.replay_work
+    );
+    eprintln!(
+        "Retained insertion: total {total}, rank and postings {}, replay {}, logical bytes {bytes}",
+        updated.rank_work, updated.replay_work
+    );
     let isolated = program.empty_revision().apply(&edit, &mut meter)?;
     assert_eq!(updated.generator_work, isolated.generator_work);
     eprintln!(
