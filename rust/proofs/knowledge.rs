@@ -474,4 +474,184 @@ proof fn finish(
     }
 }
 
+proof fn head_budget(domain: Set<Rule>) -> (heads: Set<int>)
+    ensures heads.len() <= domain.len(),
+        forall |r: Rule| #[trigger] domain.contains(r) ==> heads.contains(r.head),
+    decreases domain.len()
+{
+    if exists |r: Rule| #[trigger] domain.contains(r) {
+        let r = choose |r: Rule| #[trigger] domain.contains(r);
+        let rest = domain.remove(r);
+        let before = head_budget(rest);
+        let result = before.insert(r.head);
+        assert forall |other: Rule| #[trigger] domain.contains(other)
+            implies result.contains(other.head) by {
+            if other != r {
+                assert(rest.contains(other));
+                assert(before.contains(other.head));
+            }
+        }
+        result
+    } else {
+        Set::empty()
+    }
+}
+
+// Bound every valid trace, including retained prefixes with newly appended
+// witnesses, by the number of distinct possible heads in its program.
+proof fn step_bound(
+    facts: ISet<int>, rules: ISet<Rule>, trace: Seq<Rule>, budget: Set<int>,
+)
+    requires valid(facts,rules,trace),
+        forall |r: Rule| #[trigger] rules.contains(r)
+            && replay(facts,trace).contains(r.head) ==> budget.contains(r.head),
+    ensures trace.len() <= budget.len(),
+    decreases trace.len()
+{
+    if trace.len() > 0 {
+        let r = trace.last();
+        let p = trace.drop_last();
+        let before = replay(facts,p);
+        let known = replay(facts,trace);
+        assert(rules.contains(r));
+        assert(!before.contains(r.head));
+        assert(known.contains(r.head));
+        assert(budget.contains(r.head));
+        let remaining = budget.remove(r.head);
+        assert forall |other: Rule| #[trigger] rules.contains(other)
+            && before.contains(other.head) implies remaining.contains(other.head) by {
+            assert(known.contains(other.head));
+            assert(budget.contains(other.head));
+            assert(other.head != r.head);
+        }
+        step_bound(facts,rules,p,remaining);
+    }
+}
+
+// Both runs are constructed here. The caller supplies only the exact old
+// certificate and a finite rule domain shared by the two revisions.
+proof fn revised_closure(
+    old: ISet<int>, new: ISet<int>, rules: ISet<Rule>,
+    prior: Seq<Rule>, domain: Set<Rule>,
+) -> (answer: (Seq<Rule>, Seq<Rule>))
+    requires certified(old,rules,prior),
+        forall |r: Rule| #[trigger] rules.contains(r) == domain.contains(r),
+    ensures certified(new,rules,answer.0), certified(new,rules,answer.1),
+        answer.0.len() <= domain.len(), answer.1.len() <= domain.len(),
+        replay(new,answer.0) =~= replay(new,answer.1),
+{
+    let heads = head_budget(domain);
+    assert forall |r: Rule| #[trigger] rules.contains(r)
+        implies heads.contains(r.head) by { assert(domain.contains(r)); }
+    let cone = invalidate(rules,old.difference(new),heads);
+    let kept = retain(rules,old,new,prior,cone);
+    let known = replay(new,kept);
+    let pending = domain.filter(|r: Rule|
+        cone.contains(r.head) || !r.body.disjoint(new.difference(old)));
+    assert forall |r: Rule| #[trigger] pending.contains(r) implies rules.contains(r)
+        by { assert(domain.contains(r)); }
+    assert forall |r: Rule| #[trigger] rules.contains(r) && r.body.subset_of(known)
+        && !known.contains(r.head) implies pending.contains(r) by {
+        dirty_cover(old,new,rules,prior,cone,kept,r);
+        assert(domain.contains(r));
+    }
+    let index = |a: int| domain.filter(|r: Rule| r.body.contains(a));
+    assert forall |a: int, r: Rule| #[trigger] index(a).contains(r)
+        == (rules.contains(r) && r.body.contains(a)) by {
+        assert(domain.contains(r) == rules.contains(r));
+    }
+    let delta = finish(new,rules,kept,heads,pending,index);
+    step_bound(new,rules,delta,heads);
+    let fresh = complete(new,rules,Seq::empty(),heads);
+    edit_equivalence(new,rules,delta,fresh);
+    (delta,fresh)
+}
+// The last axis varies fastest. Repeated occurrences of a variable use
+// the same digit. There is one tuple, the empty tuple, over zero axes.
+spec fn cardinal(width: Seq<int>) -> int
+    decreases width.len()
+{
+    if width.len() == 0 { 1 }
+    else { cardinal(width.drop_last()) * width.last() }
+}
+
+spec fn positive(width: Seq<int>) -> bool
+    decreases width.len()
+{
+    width.len() == 0 || (width.last() > 0 && positive(width.drop_last()))
+}
+
+spec fn fits(width: Seq<int>, tuple: Seq<int>) -> bool
+    decreases width.len()
+{
+    width.len() == tuple.len() && (width.len() == 0 || (
+        0 <= tuple.last() < width.last() && fits(width.drop_last(),tuple.drop_last())
+    ))
+}
+
+spec fn number(width: Seq<int>, tuple: Seq<int>) -> int
+    decreases width.len()
+{
+    if width.len() == 0 { 0 }
+    else { number(width.drop_last(),tuple.drop_last()) * width.last() + tuple.last() }
+}
+
+spec fn decode(width: Seq<int>, n: int) -> Seq<int>
+    decreases width.len()
+{
+    if width.len() == 0 { Seq::empty() }
+    else { decode(width.drop_last(),n / width.last()).push(n % width.last()) }
+}
+
+proof fn enumerate(width: Seq<int>, n: int)
+    requires positive(width), 0 <= n < cardinal(width),
+    ensures fits(width,decode(width,n)), number(width,decode(width,n)) == n,
+    decreases width.len()
+{
+    if width.len() > 0 {
+        let w = width.last();
+        let p = width.drop_last();
+        let q = n/w;
+        let r = n%w;
+        let digits = decode(p,q);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n,w);
+        assert(0 <= r < w);
+        assert(0 <= q < cardinal(p)) by (nonlinear_arith)
+            requires 0 <= n < cardinal(p) * w, w > 0, n == w * q + r, 0 <= r < w;
+        enumerate(p,q);
+        assert(digits.push(r).drop_last() =~= digits);
+        assert(digits.push(r).last() == r);
+        assert(decode(width,n) == digits.push(r));
+        assert(q * w + r == n) by (nonlinear_arith) requires n == w * q + r;
+    }
+}
+
+proof fn represent(width: Seq<int>, tuple: Seq<int>)
+    requires positive(width), fits(width,tuple),
+    ensures 0 <= number(width,tuple) < cardinal(width),
+        decode(width,number(width,tuple)) =~= tuple,
+    decreases width.len()
+{
+    if width.len() > 0 {
+        let p = width.drop_last();
+        let t = tuple.drop_last();
+        represent(p,t);
+        let q = number(p,t);
+        let r = tuple.last();
+        let w = width.last();
+        let n = number(width,tuple);
+        assert(0 <= n < cardinal(p) * w) by (nonlinear_arith)
+            requires 0 <= q < cardinal(p), 0 <= r < w, n == q * w + r;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n,w);
+        let a = n/w;
+        let b = n%w;
+        assert(0 <= b < w);
+        assert(a == q && b == r) by (nonlinear_arith)
+            requires 0 <= b < w, 0 <= r < w, n == w * a + b, n == q * w + r;
+        assert(t.push(r) =~= tuple);
+    } else {
+        assert(tuple =~= Seq::<int>::empty());
+    }
+}
+
 } // verus!
