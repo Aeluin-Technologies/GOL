@@ -772,3 +772,203 @@ fn projected_cut_repair_pairs() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn projected_cut_reuses_only_bidirectionally_stable_names() -> Test {
+    fixture(|first| {
+        let program = SparseProgram::compile(PATHS)?;
+        let view = first.manifest.view;
+        let current = Partition::new([1; 32], [8; 32])?;
+        let authority =
+            Dependency::new(current, [9; 32], first.gate.sink.clone())?;
+        let gate = Gate {
+            control: &authority,
+            ..*first.gate
+        };
+        let one = first.facts.get(..1).ok_or("missing first fact")?;
+        let aliases = BTreeSet::new();
+        let unchanged: &[&[u8]] = &[b"1", b"2", b"3"];
+        for (inverse, rows, reuse) in [
+            (unchanged, first.facts, true),
+            (&[b"1", b"2", b"3", b"4"], first.facts, true),
+            (&[b"1", b"2"], one, true),
+            (&[b"1", b"2", b"4"], one, false),
+            (&[b"2", b"1", b"3"], first.facts, false),
+        ] {
+            let keys = view.observe(
+                &mut context()?,
+                &aliases,
+                view.requirements(),
+                inverse,
+            )?;
+            let ordinals =
+                (0..u32::try_from(inverse.len())?).collect::<Vec<_>>();
+            let input = DomainInput {
+                collection: &authority,
+                keys: &keys,
+                ordinals: &ordinals,
+            };
+            let manifest = DomainManifest {
+                view,
+                dictionary: &authority,
+                inverse,
+            };
+            let second = ProjectedCut {
+                gate: &gate,
+                input: &input,
+                manifest: &manifest,
+                facts: rows,
+                predecessor: Some(first.gate.control.partition()),
+            };
+            let chain = [first, second];
+            program.audit_projected(
+                &mut context()?,
+                &plan(&program, &chain)?,
+                &chain,
+                |index, _, _| {
+                    chain.get(index).map(|cut| cut.gate.control.partition())
+                },
+                &|| false,
+            )?;
+            let mut admission = super::Admission::default();
+            let mut ctx = context()?;
+            let mut meter = budget();
+            let mut previous = None;
+            for cut in chain {
+                let review =
+                    admission.admit(&mut ctx, &cut, &mut meter, |_, _| {
+                        Some(cut.gate.control.partition())
+                    })?;
+                let checked = program.advance(
+                    &[],
+                    &cut,
+                    &review,
+                    previous,
+                    &mut meter,
+                )?;
+                let cold =
+                    program.specialize(&[], &cut, &review, &mut budget())?;
+                assert_eq!(checked.reused, reuse && cut.predecessor.is_some());
+                assert_eq!(checked.model.rows, cold.rows);
+                assert_eq!(checked.model.supports, cold.supports);
+                previous = Some(checked);
+                admission.reviews.push(review);
+            }
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn projected_cut_cycle_loses_alternative_then_canonical_then_last_anchor()
+-> Test {
+    use super::super::checker;
+    let program = SparseProgram::compile(
+        "
+        domain N = A;
+        input Fast(N); input Slow(N);
+        output P(N); output Q(N); output R(N);
+        rule fast: P(?x) :- Fast(?x);
+        rule slow: R(?x) :- Slow(?x);
+        rule backup: P(?x) :- R(?x);
+        rule forward: Q(?x) :- P(?x);
+        rule reverse: P(?x) :- Q(?x);
+    ",
+    )?;
+    let fast = program.input("Fast", &["A"], Support)?;
+    let slow = program.input("Slow", &["A"], Support)?;
+    let both = [fast.clone(), slow.clone()];
+    let mut old = both.as_slice();
+    let mut model = program.solve(old, &|| false)?;
+    let mut meter = budget();
+    for (facts, depth) in [
+        (std::slice::from_ref(&fast), Some(2)),
+        (both.as_slice(), Some(2)),
+        (std::slice::from_ref(&slow), Some(3)),
+        (&[], None),
+    ] {
+        model = super::repair::update(
+            &program.schema,
+            model,
+            old,
+            facts,
+            &mut meter,
+        )?;
+        checker::verify(&program.schema, facts, &model, &mut meter)?;
+        let cold = program.solve(facts, &|| false)?;
+        assert_eq!(model.rows, cold.rows);
+        assert_eq!(model.supports, cold.supports);
+        assert_eq!(
+            model
+                .rows
+                .iter()
+                .find(|(row, _)| row.predicate() == "Q")
+                .map(|(_, step)| step.depth),
+            depth
+        );
+        old = facts;
+    }
+    assert!(model.rows.is_empty() && model.supports.is_empty());
+    Ok(())
+}
+
+#[test]
+fn projected_cut_no_quota_fallback_or_late_cancellation() -> Test {
+    use super::super::{Error, checker};
+    let program = SparseProgram::compile(PATHS)?;
+    let mut old = vec![
+        program.input("Edge", &["A", "B"], Support)?,
+        program.input("Edge", &["B", "C"], Support)?,
+        program.input("Edge", &["A", "C"], Support)?,
+    ];
+    old.sort();
+    let mut current = old.clone();
+    current.retain(|row| row.values != ["A", "C"]);
+    let run = |meter: &mut super::Meter<'_>| {
+        let prior = program.solve(&old, &|| false)?;
+        let repaired = super::repair::update(
+            &program.schema,
+            prior,
+            &old,
+            &current,
+            meter,
+        )?;
+        checker::verify(&program.schema, &current, &repaired, meter)
+    };
+    let mut measured = budget();
+    run(&mut measured)?;
+    let work = super::WORK - measured.remaining;
+    let bytes = super::LOGICAL_BYTES - measured.bytes;
+    let exact = || super::Meter {
+        remaining: work,
+        bytes,
+        cancelled: &|| false,
+    };
+    run(&mut exact())?;
+    for mut insufficient in [
+        super::Meter {
+            remaining: work - 1,
+            ..exact()
+        },
+        super::Meter {
+            bytes: bytes - 1,
+            ..exact()
+        },
+    ] {
+        assert_eq!(run(&mut insufficient), Err(Error::Limit));
+    }
+    for stop in 1..=work {
+        let calls = std::cell::Cell::new(0);
+        let cancel = || {
+            calls.set(calls.get() + 1);
+            calls.get() == stop
+        };
+        let mut meter = super::Meter {
+            cancelled: &cancel,
+            ..exact()
+        };
+        assert_eq!(run(&mut meter), Err(Error::Limit));
+        assert_eq!(calls.get(), stop);
+    }
+    Ok(())
+}

@@ -272,6 +272,19 @@ mod transition_tests {
     use super::*;
 
     #[test]
+    fn retained_premise_requires_descent_only_on_the_witness() {
+        for depth in [0, 1, usize::MAX] {
+            for head in [None, Some(0), Some(1), Some(usize::MAX)] {
+                assert!(!retained_premise(false, depth, head));
+                assert_eq!(
+                    retained_premise(true, depth, head),
+                    head.is_none_or(|rank| rank > depth)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn delta_owner_requires_the_first_arrival_at_this_round() {
         for position in 0..4 {
             for pivot in 0..4 {
