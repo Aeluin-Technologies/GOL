@@ -3,7 +3,7 @@
 
 use sha2::{Digest as _, Sha256};
 
-use super::records::{Role, Table, count, take};
+use super::records::{Role, Table, take};
 use super::{
     Digest, Error, Meter, StaticAdmission, StaticEvidence, StaticProofPin,
     StaticSegment, wire,
@@ -76,22 +76,15 @@ impl<'a> Prefix<'a> {
             if !manifest.matches_payload(segment.bytes, || meter.charge())? {
                 return Err(Error::Fidelity);
             }
-            let mut records = segment
-                .bytes
-                .strip_prefix(b"GSCS\x01")
-                .and_then(|b| b.strip_prefix(&[role as u8]))
-                .and_then(|b| b.strip_prefix(binding))
-                .and_then(|b| b.strip_prefix(&[0, 0]))
-                .ok_or(Error::Scope)?;
-            let n = count(&mut records)?;
-            if n == 0 {
-                return Err(Error::Fidelity);
+            let (claimed, table) = role.header(segment.bytes)?;
+            if claimed != binding {
+                return Err(Error::Scope);
             }
             let digest = hash(&[b"GSC.child.1", segment.manifest]);
             if digest == [0; 32] {
                 return Err(Error::Scope);
             }
-            (n, records, digest)
+            (table.count, table.data, digest)
         };
         // Byte equality to the independent records, combined with exact
         // framing and count validation, fixes their unique canonical packing.
@@ -145,7 +138,7 @@ fn bounds(
     }
     let mut total = 0usize;
     let mut pages = 0usize;
-    for segment in evidence.segments {
+    for (role, segment) in Role::ORDER.into_iter().zip(evidence.segments) {
         total = total.checked_add(segment.bytes.len()).ok_or(Error::Limit)?;
         if total > 8_388_608 || segment.manifest.len() > 8233 {
             return Err(Error::Limit);
@@ -158,6 +151,11 @@ fn bounds(
         };
         if segment.manifest.len() != manifest_len {
             return Err(Error::Fidelity);
+        }
+        // Reject impossible envelopes across all roles before hashing any
+        // page. Re-read the header after authentication to bind the scope.
+        if addresses != 0 {
+            role.header(segment.bytes)?;
         }
         pages += addresses;
         meter.reserve(512, manifest_len, 4)?;

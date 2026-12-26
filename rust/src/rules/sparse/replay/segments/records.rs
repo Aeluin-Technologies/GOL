@@ -32,14 +32,53 @@ pub(super) fn count(data: &mut &[u8]) -> Result<usize, Error> {
 }
 
 impl Role {
-    fn shape(self) -> (usize, usize, usize) {
-        match self {
-            Self::Seals => (39, 39, ROWS),
-            Self::Occurrences => (101, 108, ROWS),
-            Self::Closure => (7, 14, ROWS),
-            Self::Witnesses => (11, 18, ROWS),
-            Self::Alternatives => (3, 19, SUPPORTS),
+    pub(super) const ORDER: [Self; 5] = [
+        Self::Seals,
+        Self::Occurrences,
+        Self::Closure,
+        Self::Witnesses,
+        Self::Alternatives,
+    ];
+
+    fn extent(self, n: usize, bytes: usize) -> Result<(), Error> {
+        let limit = if self == Self::Alternatives {
+            SUPPORTS
+        } else {
+            ROWS
+        };
+        if n > limit {
+            return Err(Error::Limit);
         }
+        let count = u32::try_from(n).map_err(|_| Error::Limit)?;
+        let size = u32::try_from(bytes).map_err(|_| Error::Limit)?;
+        if !crate::knowledge_kernel::segment_extent(self as u8, count, size) {
+            return Err(Error::Fidelity);
+        }
+        Ok(())
+    }
+
+    /// Parse only the fixed header. The caller must independently verify
+    /// the binding and manifest before using any of the records.
+    pub(super) fn header(
+        self,
+        bytes: &[u8],
+    ) -> Result<(&[u8; 32], Table<'_>), Error> {
+        let mut rest = bytes
+            .strip_prefix(b"GSCS\x01")
+            .and_then(|b| b.strip_prefix(&[self as u8]))
+            .ok_or(Error::Scope)?;
+        let binding = take(&mut rest)?;
+        let mut data = rest.strip_prefix(&[0, 0]).ok_or(Error::Scope)?;
+        let count = count(&mut data)?;
+        self.extent(count, data.len())?;
+        Ok((
+            binding,
+            Table {
+                role: self,
+                count,
+                data,
+            },
+        ))
     }
 
     fn widths(self, data: &[u8]) -> Result<(usize, usize), Error> {
@@ -56,10 +95,7 @@ impl Role {
             Self::Witnesses => (6 + width(4)?, 10 + width(4)?),
             Self::Alternatives => (3 + width(2)?, 3 + width(2)?),
         };
-        let (min, max, _) = self.shape();
-        if !(min..=max).contains(&record) {
-            return Err(Error::Fidelity);
-        }
+        self.extent(1, record)?;
         Ok((key, record))
     }
 }
@@ -74,12 +110,8 @@ impl<'a> Table<'a> {
             &mut Meter<'_>,
         ) -> Result<(), Error>,
     ) -> Result<(&'a [u8], &'a [u8]), Error> {
-        let (min, max, limit) = self.role.shape();
-        if self.count > limit {
-            return Err(Error::Limit);
-        }
-        if !(self.count * min..=self.count * max).contains(&self.data.len()) {
-            return Err(Error::Fidelity);
+        if self.count != 0 || !self.data.is_empty() {
+            self.role.extent(self.count, self.data.len())?;
         }
         let mut rest = self.data;
         let mut first = &[][..];
