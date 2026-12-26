@@ -114,3 +114,30 @@ start from that balance. A predecessor refusal has no timed successor,
 so all successor fields are zero except its status. The checker validates
 ordered cohort membership, edit counts, timing and budget bounds, statuses
 and repeatability of all logical counters across trials.
+
+## Archived development cohort
+
+[Development CSV](projected-batches-dev.csv) contains all 1,500 pairs from
+five fresh processes of the same release executable. Collector revision
+`eb60d7f` used the Rust sources at `32a2cf1`, rustc 1.98.1
+(48a229cea), Cargo 1.98.1 and aarch64-apple-darwin. The host was shared.
+The process peaks were 41,402,368, 41,730,048, 41,172,992, 39,485,440 and
+40,697,856 bytes in run order.
+
+Of the 150 distinct cases, 137 succeeded on both arms, six hit a generation
+limit only on warm repair and seven hit generation limits on both arms.
+All ten trials of each case agreed on status. No refusal was dropped.
+Validation was left unopened. No adaptive rule was fitted or activated.
+
+| Artifact | SHA-256 |
+|---|---|
+| Development CSV | `9ad6f2b46996931704007f43b8cf329cf91c901af2c04241480aa957d1990fa4` |
+| Cargo.lock | `b27f5b223fb4eca487ffda505e03a517903e6e4b77a1c11a2168f783176964f6` |
+| Release test binary | `9ff469b1fe36493df444f6f1f04607f82a9c6e6ff6455ce9c7e8b7982b135c3c` |
+
+To check this archive from the repository root without collecting new data:
+
+```sh
+uv run --no-project --isolated python docs/v3.1/measurements/projected-batches.py \
+    check dev docs/v3.1/measurements/projected-batches-dev.csv
+```
