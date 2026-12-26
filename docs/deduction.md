@@ -58,8 +58,15 @@ different supporting rule without changing the certified facts and edges.
 Keep the same tenant, pin and exact rule map. Advance one revision without
 wrapping. Apply an edit as a complete replacement E′ so insertions,
 deletions and corrections commit together. Define C as the least superset
-of E ∖ E′ closed under edges from *any* body member to its head, even
-for currently disabled rules. Traverse these edges once per lost atom.
+of E ∖ E′ closed under edges from any body member to its head in the
+selected rule set. For mixed edits or insertions, select the full rule
+set. For pure deletions E′ ⊆ E, select all old supports, including cyclic
+and alternative supports. By monotonicity every consequence over E′
+belongs to the old model. A rule disabled there cannot become enabled
+in a subset. Every old proof step belongs to the selected rule set,
+so this restriction preserves the old proof and the new least model.
+Final replay and support collection always inspect the entire original
+program. Traverse the selected edges once per lost atom.
 Discard old witnesses with heads in C or promoted to E′. A surviving
 witness cannot depend on C because any such edge would place its own
 head in C. By induction on old witness order its premises survive or
@@ -91,17 +98,14 @@ program. No sublinear update guarantee follows. Adapters must bound bytes
 and counts before allocation. The API bounds input slices and internal
 work. Independent engines need separate resource controls.
 
-## Integration and future lowering
+## Native lowering
 
-Keep the source language and GOLC v1 unchanged. A future versioned section
-should carry an ordered dictionary of module-qualified, versioned predicate
-signatures and typed canonical tuple values, rule identifiers with source
-maps and a profile identifier. Require safe positive rules over fixed
-finite domains. With d constants and v variables per clause, at most d^v
-substitutions need checking. Reject expansions beyond profile limits before
-enumeration using checked cardinality arithmetic. Preserve a mapping from
-each grounded witness to its source substitution and verify the lowering
-independently. This profile starts after grounding and assumes it is faithful.
+[Typed source rules](rules.md) compile to the ground fragment described
+here. Every ground ID retains its named rule and substitution. The
+compiler preflights the product of domain sizes and audits the result
+using an independent traversal. [GOLC v2](knowledge-archive.md) binds
+the resulting program to its source module, version and read anchor.
+[GOLE](certification.md) binds a canonical replay to the exact inputs.
 
 The entire authorized snapshot, lookup controls, rule set and selection
 history are security inputs. Neither a smaller positive witness nor a
@@ -114,8 +118,8 @@ no general noninterference guarantee.
 
 ## Machine-checked boundary
 
-[Verus](../rust/proofs/knowledge.rs) imports the two executable scalar
-decisions. A step is permitted exactly when the body is available and
+[Verus](../rust/proofs/knowledge.rs) imports the executable decisions described in the
+[verification report](knowledge-proofs.md). A step is permitted exactly when the body is available and
 the head is absent. Its negation is the saturation condition. Integer
 port inclusion guarantees membership preservation and a failed inclusion
 has an endpoint counterexample for every inhabited producer interval.

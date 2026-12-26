@@ -27,10 +27,11 @@ impl Engine for Reference {
     }
 }
 
-/// All consumers matter during deletion, including currently disabled rules.
+/// Only pure retractions may use the former model as an upper bound.
 struct Index<'a> {
     snapshot: &'a Snapshot,
     consumers: BTreeMap<Atom, Vec<&'a super::Rule>>,
+    active: Option<&'a BTreeSet<RuleId>>,
 }
 
 impl<'a> Index<'a> {
@@ -38,13 +39,38 @@ impl<'a> Index<'a> {
         let mut index = Self {
             snapshot,
             consumers: BTreeMap::new(),
+            active: None,
         };
         for rule in snapshot.rules().values() {
-            for &atom in rule.body() {
-                index.consumers.entry(atom).or_default().push(rule);
-            }
+            index.add(rule);
         }
         index
+    }
+
+    fn add(&mut self, rule: &'a super::Rule) {
+        for &atom in rule.body() {
+            self.consumers.entry(atom).or_default().push(rule);
+        }
+    }
+
+    fn for_edit(
+        snapshot: &'a Snapshot,
+        previous: &'a Model,
+    ) -> Result<Self, Error> {
+        if !snapshot.facts().is_subset(previous.snapshot().facts()) {
+            return Ok(Self::new(snapshot));
+        }
+        // Positive Horn closure is monotone. No rule outside the complete
+        // old support set can become enabled by removing facts alone.
+        let mut index = Self {
+            snapshot,
+            consumers: BTreeMap::new(),
+            active: Some(previous.supports()),
+        };
+        for &id in previous.supports() {
+            index.add(snapshot.rule(id)?);
+        }
+        Ok(index)
     }
 
     fn affected(&self, previous: &Snapshot) -> BTreeSet<Atom> {
@@ -104,9 +130,19 @@ impl Work {
         }
 
         // Every deleted head may have another proof using unchanged inputs.
-        for rule in index.snapshot.rules().values() {
-            if affected.contains(&rule.head()) {
-                self.pending.insert(rule.id());
+        if !affected.is_empty() {
+            if let Some(active) = index.active {
+                for &id in active {
+                    if affected.contains(&index.snapshot.rule(id)?.head()) {
+                        self.pending.insert(id);
+                    }
+                }
+            } else {
+                for rule in index.snapshot.rules().values() {
+                    if affected.contains(&rule.head()) {
+                        self.pending.insert(rule.id());
+                    }
+                }
             }
         }
         for &new in index
@@ -151,7 +187,7 @@ impl Model {
         {
             return Err(Error::Scope);
         }
-        let index = Index::new(next);
+        let index = Index::for_edit(next, self)?;
         let mut work = Work::new(next);
         work.resume(self, &index)?;
         verify(next, &work.finish(&index)?)
