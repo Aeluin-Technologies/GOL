@@ -25,7 +25,7 @@ for lemma in \
     dictionary_inverse projection_injective match_resolution audit_premise audited_grounding \
     exact_body audited_instance lex_rank exhaustive_origins \
     no_operational_cycle path_obligations sink_authority no_resurrection \
-    historical_stability affine_coordinates shift_bounds window_rank equality_path equality_order; do
+    historical_stability affine_coordinates shift_bounds window_rank equality_path equality_order mapping_correspondence; do
     if ! grep -q "^proof fn $lemma(" "$knowledge"; then
         printf 'Missing knowledge proof for %s\n' "$lemma" >&2
         exit 1
@@ -63,4 +63,4 @@ trap 'rm -rf "$work"' EXIT
 grep -Eq 'verification results:: (3[4-9]|[4-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
 
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
-grep -Eq 'verification results:: (11[5-9]|1[2-9][0-9]|[2-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
+grep -Eq 'verification results:: (11[6-9]|1[2-9][0-9]|[2-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"

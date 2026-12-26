@@ -1971,4 +1971,22 @@ proof fn equality_order(ranks:Seq<int>, first:int, last:int)
         equality_order(ranks,first,last-1);
     }
 }
+
+// Compare signed tuples and enabled substitutions independently. Ranks
+// represent the checked total order of each typed set. The caller must
+// establish the dictionary and schema correspondence before comparison.
+proof fn mapping_correspondence(source:Seq<int>, target:Seq<int>, query:int)
+    requires source.len() == target.len(),
+        forall |i:int| 0 <= i < source.len() ==> #[trigger] source[i] == target[i],
+        forall |i:int| 0 <= i < source.len()-1 ==> #[trigger] source[i] < source[i+1],
+    ensures source.contains(query) == target.contains(query),
+        forall |i:int,j:int| 0 <= i < j < source.len() ==>
+            #[trigger] source[i] < #[trigger] source[j] && target[i] < target[j],
+{
+    assert(source =~= target);
+    assert forall |i:int,j:int| 0 <= i < j < source.len() implies
+        #[trigger] source[i] < #[trigger] source[j] && target[i] < target[j] by {
+        equality_order(source,i,j);
+    }
+}
 } // verus!
