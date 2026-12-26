@@ -428,13 +428,25 @@ spec fn indexed(rules: ISet<Rule>, index: spec_fn(int) -> Set<Rule>) -> bool {
         (rules.contains(r) && r.body.contains(a))
 }
 
+// A scheduler can implement smallest-key-first or another selection
+// policy. Fairness is unnecessary because every pop spends finite fuel.
+spec fn selects(pick: spec_fn(Set<Rule>) -> Rule) -> bool {
+    forall |queue: Set<Rule>| (exists |r:Rule| #[trigger] queue.contains(r))
+        ==> queue.contains(#[trigger] pick(queue))
+}
+
+spec fn any_pending(queue: Set<Rule>) -> Rule {
+    choose |r:Rule| #[trigger] queue.contains(r)
+}
+
 // Lexicographic progress under any choice among pending keys. A successful
 // pop consumes a distinct head. Otherwise the pending set strictly shrinks.
 proof fn finish(
     facts: ISet<int>, rules: ISet<Rule>, trace: Seq<Rule>, fuel: Set<int>,
     pending: Set<Rule>, index: spec_fn(int) -> Set<Rule>,
+    pick: spec_fn(Set<Rule>) -> Rule,
 ) -> (out: Seq<Rule>)
-    requires valid(facts,rules,trace), covers_missing(rules,replay(facts,trace),fuel),
+    requires selects(pick), valid(facts,rules,trace), covers_missing(rules,replay(facts,trace),fuel),
         indexed(rules,index), ready(rules,replay(facts,trace),pending),
     ensures certified(facts,rules,out), out.len() <= trace.len() + fuel.len(),
     decreases fuel.len(), pending.len()
@@ -442,7 +454,8 @@ proof fn finish(
     let known = replay(facts,trace);
     facts_present(facts,trace);
     if exists |r: Rule| #[trigger] pending.contains(r) {
-        let r = choose |r: Rule| #[trigger] pending.contains(r);
+        let r = pick(pending);
+        assert(pending.contains(r));
         let rest = pending.remove(r);
         assert(rules.contains(r));
         if r.body.subset_of(known) && !known.contains(r.head) {
@@ -470,7 +483,7 @@ proof fn finish(
                 && !next.contains(other.head) implies left.contains(other.head) by {
                 assert(fuel.contains(other.head));
             }
-            finish(facts,rules,trace.push(r),left,dirty,index)
+            finish(facts,rules,trace.push(r),left,dirty,index,pick)
         } else {
             assert forall |other: Rule| #[trigger] rules.contains(other)
                 && other.body.subset_of(known) && !known.contains(other.head)
@@ -479,7 +492,7 @@ proof fn finish(
                 assert(other != r);
             }
             assert(ready(rules,known,rest));
-            finish(facts,rules,trace,fuel,rest,index)
+            finish(facts,rules,trace,fuel,rest,index,pick)
         }
     } else {
         assert(model(facts,rules,known));
@@ -541,13 +554,11 @@ proof fn step_bound(
     }
 }
 
-// Both runs are constructed here. The caller supplies only the exact old
-// certificate and a finite rule domain shared by the two revisions.
-proof fn revised_closure(
+proof fn revised_under(
     old: ISet<int>, new: ISet<int>, rules: ISet<Rule>,
-    prior: Seq<Rule>, domain: Set<Rule>,
+    prior: Seq<Rule>, domain: Set<Rule>, pick: spec_fn(Set<Rule>) -> Rule,
 ) -> (answer: (Seq<Rule>, Seq<Rule>))
-    requires certified(old,rules,prior),
+    requires selects(pick), certified(old,rules,prior),
         forall |r: Rule| #[trigger] rules.contains(r) == domain.contains(r),
     ensures certified(new,rules,answer.0), certified(new,rules,answer.1),
         answer.0.len() <= domain.len(), answer.1.len() <= domain.len(),
@@ -573,12 +584,33 @@ proof fn revised_closure(
         == (rules.contains(r) && r.body.contains(a)) by {
         assert(domain.contains(r) == rules.contains(r));
     }
-    let delta = finish(new,rules,kept,heads,pending,index);
+    let delta = finish(new,rules,kept,heads,pending,index,pick);
     step_bound(new,rules,delta,heads);
     let fresh = complete(new,rules,Seq::empty(),heads);
     edit_equivalence(new,rules,delta,fresh);
     (delta,fresh)
 }
+
+// Both runs are constructed here. The caller supplies only the exact old
+// certificate and a finite rule domain shared by the two revisions.
+proof fn revised_closure(
+    old: ISet<int>, new: ISet<int>, rules: ISet<Rule>,
+    prior: Seq<Rule>, domain: Set<Rule>,
+) -> (answer: (Seq<Rule>, Seq<Rule>))
+    requires certified(old,rules,prior),
+        forall |r: Rule| #[trigger] rules.contains(r) == domain.contains(r),
+    ensures certified(new,rules,answer.0), certified(new,rules,answer.1),
+        answer.0.len() <= domain.len(), answer.1.len() <= domain.len(),
+        replay(new,answer.0) =~= replay(new,answer.1),
+{
+    let pick = |queue:Set<Rule>| any_pending(queue);
+    assert forall |queue:Set<Rule>| (exists |r:Rule| #[trigger] queue.contains(r))
+        implies queue.contains(#[trigger] pick(queue)) by {
+        assert(queue.contains(any_pending(queue)));
+    }
+    revised_under(old,new,rules,prior,domain,pick)
+}
+
 // The last axis varies fastest. Repeated occurrences of a variable use
 // the same digit. There is one tuple, the empty tuple, over zero axes.
 spec fn cardinal(width: Seq<int>) -> int
@@ -1056,5 +1088,41 @@ proof fn same_supports(
         keys(enabled_rules(domain,replay(facts,fresh))),
 {
     edit_equivalence(facts,rules,delta,fresh);
+}
+// A snapshot is lifted from key-value entries after Snapshot::new has
+// rejected duplicate keys. Two distinct records cannot resolve at one id.
+proof fn pinned_keys(rules:ISet<Rule>, lookup: spec_fn(u16) -> Option<Rule>)
+    requires forall |r:Rule| #[trigger] rules.contains(r) ==> lookup(r.id) == Some(r),
+    ensures unique_ids(rules),
+{
+    assert forall |a:Rule, b:Rule| #[trigger] rules.contains(a) && #[trigger] rules.contains(b)
+        && a.id == b.id implies a == b by {
+        assert(lookup(a.id) == Some(a));
+        assert(lookup(b.id) == Some(b));
+    }
+}
+
+proof fn schedule_keys(queue:Set<Rule>, consumers:Set<Rule>)
+    ensures keys(queue.union(consumers)) =~= keys(queue).union(keys(consumers)),
+{
+    let next = queue.union(consumers);
+    assert forall |id:u16| #[trigger] keys(next).contains(id)
+        == keys(queue).union(keys(consumers)).contains(id) by {
+        key_image(queue,id);
+        key_image(consumers,id);
+        key_image(next,id);
+        if keys(next).contains(id) {
+            let r = choose |r:Rule| #[trigger] next.contains(r) && r.id == id;
+            assert(queue.contains(r) || consumers.contains(r));
+        }
+        if keys(queue).contains(id) {
+            let r = choose |r:Rule| #[trigger] queue.contains(r) && r.id == id;
+            assert(next.contains(r));
+        }
+        if keys(consumers).contains(id) {
+            let r = choose |r:Rule| #[trigger] consumers.contains(r) && r.id == id;
+            assert(next.contains(r));
+        }
+    }
 }
 } // verus!
