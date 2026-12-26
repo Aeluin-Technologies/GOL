@@ -1,7 +1,8 @@
 //! Expand normalized effect classes before collapsing parallel reasons.
 
 use super::{
-    BTreeMap, BTreeSet, Binding, Error, Plan, QualifiedName, analysis,
+    BTreeMap, BTreeSet, Binding, Error, Plan, QualifiedName, Transfer,
+    analysis,
 };
 use crate::composition::Port;
 
@@ -9,14 +10,19 @@ use crate::composition::Port;
 pub(super) struct Edge {
     pub(super) source: QualifiedName,
     pub(super) target: QualifiedName,
-    reason: Reason,
+    reason: Trigger,
 }
 
+/// One exact reason for an installed dependency.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Reason {
+pub enum Trigger {
+    /// Named ordered pipeline.
     Pipeline(QualifiedName),
+    /// Logical output and input names on one normalized physical object.
     Property(QualifiedName, QualifiedName),
+    /// Explicit action dispatch.
     Dispatch,
+    /// Logical emission and subscription names on one physical channel.
     Event(QualifiedName, QualifiedName),
 }
 
@@ -28,7 +34,7 @@ impl Graph {
         &mut self,
         source: &QualifiedName,
         target: &QualifiedName,
-        reason: Reason,
+        reason: Trigger,
     ) -> Result<(), Error> {
         if self.0.len() >= analysis::MAX_EDGES {
             return Err(Error::Limit);
@@ -51,12 +57,53 @@ pub(super) fn expand(
     let mut graph = Graph::default();
     for (name, chain) in plan.pipelines() {
         for (parent, child) in chain.iter().zip(chain.iter().skip(1)) {
-            graph.add(parent, child, Reason::Pipeline(name.clone()))?;
+            graph.add(parent, child, Trigger::Pipeline(name.clone()))?;
         }
     }
     properties(plan, binding, &mut graph)?;
     controls(binding, &mut graph)?;
+    check_transfers(binding, &graph.0)?;
     Ok(graph.0)
+}
+
+// Match all reasons before collapsing parallel predecessor edges. Each
+// cross-installation edge determines a unique transfer, so equal counts
+// also rule out unused, stale and accidentally broader declarations.
+fn check_transfers(
+    binding: &Binding,
+    edges: &BTreeSet<Edge>,
+) -> Result<(), Error> {
+    let mut matched = 0;
+    for edge in edges {
+        let origin = &binding
+            .actions
+            .get(&edge.source)
+            .ok_or(Error::Binding)?
+            .installation;
+        let destination = &binding
+            .actions
+            .get(&edge.target)
+            .ok_or(Error::Binding)?
+            .installation;
+        if origin == destination {
+            continue;
+        }
+        let transfer = Transfer {
+            origin: origin.clone(),
+            source: edge.source.clone(),
+            destination: destination.clone(),
+            target: edge.target.clone(),
+            trigger: edge.reason.clone(),
+        };
+        if !binding.transfers.contains(&transfer) {
+            return Err(Error::Binding);
+        }
+        matched += 1;
+    }
+    if matched != binding.transfers.len() {
+        return Err(Error::Binding);
+    }
+    Ok(())
 }
 
 fn properties(
@@ -89,7 +136,7 @@ fn properties(
                 graph.add(
                     writer,
                     action,
-                    Reason::Property(output.clone(), input.clone()),
+                    Trigger::Property(output.clone(), input.clone()),
                 )?;
             }
         }
@@ -114,7 +161,7 @@ fn controls(binding: &Binding, graph: &mut Graph) -> Result<(), Error> {
             if !binding.actions.contains_key(target) {
                 return Err(Error::Binding);
             }
-            graph.add(action, target, Reason::Dispatch)?;
+            graph.add(action, target, Trigger::Dispatch)?;
         }
         for event in &routes.subscribes {
             let channel = binding.events.get(event).ok_or(Error::Binding)?;
@@ -133,7 +180,7 @@ fn controls(binding: &Binding, graph: &mut Graph) -> Result<(), Error> {
                 graph.add(
                     action,
                     target,
-                    Reason::Event(event.clone(), input.clone()),
+                    Trigger::Event(event.clone(), input.clone()),
                 )?;
             }
         }

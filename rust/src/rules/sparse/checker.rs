@@ -44,6 +44,9 @@ fn verify_inner(
     let mut minimum = BTreeMap::new();
     for input in facts {
         meter.charge()?;
+        if detached {
+            meter.row(input)?;
+        }
         if minimum
             .insert(
                 input.clone(),
@@ -83,8 +86,13 @@ fn verify_inner(
     for ((_, _, column), rows) in &mut relations {
         meter.charge()?;
         if detached {
-            meter.reserve(0, rows.len(), std::mem::size_of::<Fact<'_>>())?;
-            let mut scratch = rows.clone();
+            // Charge two logical 64-bit words per entry on every host.
+            meter.reserve(0, rows.len(), 16)?;
+            let mut scratch = Vec::with_capacity(rows.len());
+            for &row in rows.iter() {
+                meter.charge()?;
+                scratch.push(row);
+            }
             sort_columns(rows, &mut scratch, *column, meter)?;
         } else {
             rows.sort_unstable_by_key(|(row, _)| row.values.get(*column));
@@ -106,8 +114,19 @@ fn verify_inner(
         replay.visit(&literals, Variables::new(), 0)?;
     }
     // Every visited key was checked for membership and uniqueness.
-    if minimum != candidate.rows || seen.len() != candidate.supports.len() {
+    if seen.len() != candidate.supports.len() ||
+        minimum.len() != candidate.rows.len()
+    {
         return Err(Error::Fidelity);
+    }
+    for (actual, proposed) in minimum.iter().zip(&candidate.rows) {
+        if detached {
+            meter.charge()?;
+            meter.charge()?;
+        }
+        if actual != proposed {
+            return Err(Error::Fidelity);
+        }
     }
     Ok(())
 }
@@ -134,6 +153,7 @@ fn sort_columns<'a>(
     let mut l = left.iter().peekable();
     let mut r = right.iter().peekable();
     for target in scratch.iter_mut() {
+        meter.charge()?;
         let take_left = match (l.peek(), r.peek()) {
             (Some((x, _)), Some((y, _))) => {
                 meter.charge()?;
@@ -146,9 +166,34 @@ fn sort_columns<'a>(
             .ok_or(Error::Fidelity)?;
     }
     for (row, &value) in rows.iter_mut().zip(scratch.iter()) {
+        meter.charge()?;
         *row = value;
     }
     Ok(())
+}
+
+// A detached lookup pays for each inspected posting. Other in-memory
+// paths retain their original partition-point operation and budget.
+fn boundary(
+    rows: &[Fact<'_>],
+    before: impl Fn(&Fact<'_>) -> bool,
+    detached: bool,
+    meter: &mut Meter<'_>,
+) -> Result<usize, Error> {
+    if !detached {
+        return Ok(rows.partition_point(before));
+    }
+    let (mut lo, mut hi) = (0, rows.len());
+    while lo < hi {
+        meter.charge()?;
+        let mid = lo + (hi - lo) / 2;
+        if before(rows.get(mid).ok_or(Error::Fidelity)?) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok(lo)
 }
 
 struct Replay<'a, 'b, 'c> {
@@ -172,6 +217,10 @@ impl Replay<'_, '_, '_> {
         self.meter.charge()?;
         let Some((&literal, rest)) = body.split_first() else {
             if self.detached {
+                // A reconstructed head and its witness enter the independent
+                // minimum table without sharing the submitted allocations.
+                self.meter.reserve(2048, self.head.arguments.len(), 640)?;
+                self.meter.support(assignment.len())?;
                 for _ in &self.head.arguments {
                     self.meter.charge()?;
                 }
@@ -189,12 +238,18 @@ impl Replay<'_, '_, '_> {
             };
             let mut range = rows.as_slice();
             if let Some(value) = resolve(term, &assignment) {
-                let from = range.partition_point(|(row, _)| {
-                    row.values.get(column) < Some(value)
-                });
-                let to = range.partition_point(|(row, _)| {
-                    row.values.get(column) <= Some(value)
-                });
+                let from = boundary(
+                    range,
+                    |(row, _)| row.values.get(column) < Some(value),
+                    self.detached,
+                    self.meter,
+                )?;
+                let to = boundary(
+                    range,
+                    |(row, _)| row.values.get(column) <= Some(value),
+                    self.detached,
+                    self.meter,
+                )?;
                 range = range.get(from..to).ok_or(Error::Fidelity)?;
             }
             if best.is_none_or(|old| range.len() < old.len()) {
@@ -246,12 +301,16 @@ impl Replay<'_, '_, '_> {
             depth: latest.checked_add(1).ok_or(Error::Fidelity)?,
             witness: Some(key),
         };
-        let current = self
-            .minimum
-            .entry(target)
-            .or_insert_with(|| witness.clone());
-        if witness < *current {
-            *current = witness;
+        use std::collections::btree_map::Entry;
+        match self.minimum.entry(target) {
+            Entry::Vacant(slot) => {
+                slot.insert(witness);
+            },
+            Entry::Occupied(mut slot) => {
+                if witness < *slot.get() {
+                    slot.insert(witness);
+                }
+            },
         }
         Ok(())
     }

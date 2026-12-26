@@ -499,3 +499,132 @@ fn hostile_counts_and_oversized_manifest_fail_before_materialization() -> Test
     assert_eq!(audit(&f, &f), Err(Error::Limit));
     Ok(())
 }
+
+#[test]
+fn detached_minimum_reserves_a_fourth_owned_binary_row() -> Test {
+    use crate::rules::SparseProgram;
+    let domain = (0..110)
+        .map(|id| format!("N{id:03}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    let source = format!(
+        "domain D={domain};input E(D,D);input Empty(D);output R(D);rule a:R(?x):-Empty(?x);"
+    );
+    let program = SparseProgram::compile(&source)?;
+    let gold = program.canonical_bytes()?;
+    for n in [8_000u16, 12_000] {
+        let mut v = Vector::a();
+        v.prefix
+            .get_mut(303..335)
+            .ok_or(Error::Input)?
+            .copy_from_slice(&program.digest()?);
+        let [seals, occ, atoms, witnesses, alts] = &mut v.tables;
+        seals.rows = vec![
+            [[0, 0, 0].as_slice(), &u32::from(n).to_be_bytes(), &[11; 32]]
+                .concat(),
+            [[0, 0, 1, 0, 0, 0, 0].as_slice(), &[12; 32]].concat(),
+            [[0, 1, 0, 0, 0, 0, 0].as_slice(), &[13; 32]].concat(),
+            [[0, 1, 1, 0, 0, 0, 0].as_slice(), &[14; 32]].concat(),
+        ];
+        for table in [occ, atoms, witnesses, alts] {
+            table.rows.clear();
+        }
+        let [_, occ, atoms, _, _] = &mut v.tables;
+        for i in 0..n {
+            let atom =
+                [0, 0, 2, u8::try_from(i / 110)?, u8::try_from(i % 110)?, 0];
+            occ.rows.push(
+                [
+                    [0; 30].as_slice(),
+                    &(i + 1).to_be_bytes(),
+                    &[31; 32],
+                    &[41; 32],
+                    &atom,
+                ]
+                .concat(),
+            );
+            atoms.rows.push([atom.as_slice(), &[0, 0]].concat());
+        }
+        let fixture = v.pack()?;
+        let admitted = StaticAdmission {
+            gold: &gold,
+            ..fixture.admission()
+        };
+        let result = StaticProof::audit_detached(
+            &admitted,
+            &fixture.evidence(),
+            &|| true,
+        );
+        // Occurrence, distinct input, submitted closure and independent
+        // minimum.
+        let lower_bound = usize::from(n) * 4 * (2048 + 2 * 640);
+        if lower_bound > 134_217_728 {
+            assert_eq!(result, Err(Error::Limit));
+        } else {
+            result?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn borrowed_manifest_checks_gate_immediately_before_each_hash() -> Test {
+    use crate::provenance::{Manifest, Scope};
+    let scope = Scope::new(b"tenant", b"revision", b"role")?;
+    let mut bytes = vec![42; 32769];
+    let manifest = Manifest::build(scope, &bytes)?;
+    let mut visits = 0;
+    *bytes.first_mut().ok_or(Error::Input)? = 99;
+    assert!(!manifest.matches_payload(&bytes, || {
+        visits += 1;
+        Ok::<_, Error>(())
+    })?);
+    assert_eq!(visits, 1);
+    *bytes.first_mut().ok_or(Error::Input)? = 42;
+    *bytes.last_mut().ok_or(Error::Input)? = 99;
+    visits = 0;
+    assert_eq!(
+        manifest.matches_payload(&bytes, || {
+            visits += 1;
+            if visits == 2 {
+                Err(Error::Limit)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(Error::Limit)
+    );
+    assert_eq!(visits, 2);
+    assert!(!manifest.matches_payload(&[], || Err(Error::Limit))?);
+    assert!(Manifest::build(scope, &[]).is_err());
+    Ok(())
+}
+
+#[test]
+fn copied_witness_and_first_head_require_separate_allowances() -> Test {
+    use crate::rules::{Polarity, SparseProgram};
+    let f = Vector::a().pack()?;
+    let program = SparseProgram::from_bytes(
+        GOLD,
+        f.prefix.get(303..335).ok_or(Error::Input)?.try_into()?,
+    )?;
+    let facts = [program.input("E", &["A"], Polarity::Support)?];
+    let candidate = program.solve(&facts, &|| false)?;
+    let minimum = 2 * (2048 + 640) + (2048 + 768) + 2 * (64 + 16);
+    let verify = |bytes| {
+        let mut meter = super::Meter {
+            remaining: super::WORK,
+            bytes,
+            cancelled: &|| false,
+        };
+        super::checker::verify_detached(
+            &program.schema,
+            &facts,
+            &candidate,
+            &mut meter,
+        )
+    };
+    assert_eq!(verify(minimum - 1), Err(Error::Limit));
+    verify(minimum)?;
+    Ok(())
+}

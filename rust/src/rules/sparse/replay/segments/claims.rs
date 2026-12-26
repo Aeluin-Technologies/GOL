@@ -181,10 +181,18 @@ impl<'a> Dictionary<'a> {
             }
             Ok(())
         })?;
-        if counts.values().any(|&count| count != 0) {
-            return Err(Error::Scope);
+        for &count in counts.values() {
+            meter.charge()?;
+            if count != 0 {
+                return Err(Error::Scope);
+            }
         }
-        Ok(facts.into_iter().collect())
+        let mut inputs = Vec::with_capacity(facts.len());
+        for tuple in facts {
+            meter.charge()?;
+            inputs.push(tuple);
+        }
+        Ok(inputs)
     }
 }
 
@@ -236,11 +244,16 @@ pub(super) fn decode(
         Ok(())
     })?;
     meter.reserve(0, candidate.supports.len(), 16)?;
-    let supports = candidate.supports.iter().collect::<Vec<_>>();
+    let mut supports = Vec::with_capacity(candidate.supports.len());
+    for origin in &candidate.supports {
+        meter.charge()?;
+        supports.push(origin);
+    }
     let mut required = expected.into_iter();
     let mut matched = Vec::new();
     witnesses.scan(meter, |mut key, mut value, meter| {
         let depth = index(&mut key)?;
+        meter.charge()?;
         if required.next() != Some((depth, key)) {
             return Err(Error::Fidelity);
         }

@@ -71,16 +71,9 @@ impl<'a> Prefix<'a> {
                 [b"GSC.segment.1".as_slice(), binding, &position].concat();
             let scope = Scope::new(self.tenant, self.revision, &domain)
                 .map_err(|_| Error::Scope)?;
-            for _ in segment.bytes.chunks(32768) {
-                meter.charge()?;
-            }
-            // The borrowed contiguous input fixes every page boundary.
-            // Rebuilding the entire manifest validates all ordered hashes
-            // and its exact length before the first record is inspected.
-            let manifest = Manifest::build(scope, segment.bytes)
-                .map_err(|_| Error::Fidelity)?
-                .encode();
-            if manifest != segment.manifest {
+            let manifest = Manifest::parse(scope, segment.manifest)
+                .map_err(|_| Error::Fidelity)?;
+            if !manifest.matches_payload(segment.bytes, || meter.charge())? {
                 return Err(Error::Fidelity);
             }
             let mut records = segment
@@ -94,7 +87,7 @@ impl<'a> Prefix<'a> {
             if n == 0 {
                 return Err(Error::Fidelity);
             }
-            let digest = hash(&[b"GSC.child.1", &manifest]);
+            let digest = hash(&[b"GSC.child.1", segment.manifest]);
             if digest == [0; 32] {
                 return Err(Error::Scope);
             }
@@ -102,15 +95,25 @@ impl<'a> Prefix<'a> {
         };
         // Byte equality to the independent records, combined with exact
         // framing and count validation, fixes their unique canonical packing.
-        if authorized.is_some_and(|records| records != data) {
-            return Err(Error::Scope);
-        }
+        let mut approved = authorized;
         let table = Table {
             role,
             count: rows,
             data,
         };
-        let (lo, hi) = table.scan(meter, |_, _, _| Ok(()))?;
+        let (lo, hi) = table.scan(meter, |key, value, meter| {
+            if let Some(expected) = &mut approved {
+                meter.charge()?;
+                *expected = expected
+                    .strip_prefix(key)
+                    .and_then(|tail| tail.strip_prefix(value))
+                    .ok_or(Error::Scope)?;
+            }
+            Ok(())
+        })?;
+        if approved.is_some_and(|tail| !tail.is_empty()) {
+            return Err(Error::Scope);
+        }
         output.push(role as u8);
         output.extend(binding);
         output.extend([0, 0, 255, 255]);
