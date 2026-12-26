@@ -210,6 +210,25 @@ impl Schema {
             .map(|declaration| &declaration.policy)
     }
 
+    /// Checked closed integer interval, including the primitive integer.
+    pub(crate) fn integer_bounds(&self, name: &Name) -> Option<(i64, i64)> {
+        match self.layouts.get(name)? {
+            Layout::Integer(low, high) => Some((*low, *high)),
+            _ => None,
+        }
+    }
+
+    /// Declared discriminants and payloads of this exact closed union.
+    pub(crate) fn union_variants(
+        &self,
+        name: &Name,
+    ) -> Option<&BTreeMap<Name, Name>> {
+        match self.layouts.get(name)? {
+            Layout::Union(variants) => Some(variants),
+            _ => None,
+        }
+    }
+
     /// Exact materialized fields for a concrete record in this schema.
     /// Interfaces and non-record layouts cannot be constructed directly.
     pub(crate) fn record_fields(
