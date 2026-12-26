@@ -18,6 +18,25 @@ pub(super) fn verify(
     candidate: &Candidate,
     meter: &mut Meter<'_>,
 ) -> Result<(), Error> {
+    verify_inner(schema, facts, candidate, meter, false)
+}
+
+pub(super) fn verify_detached(
+    schema: &Schema,
+    facts: &[Tuple],
+    candidate: &Candidate,
+    meter: &mut Meter<'_>,
+) -> Result<(), Error> {
+    verify_inner(schema, facts, candidate, meter, true)
+}
+
+fn verify_inner(
+    schema: &Schema,
+    facts: &[Tuple],
+    candidate: &Candidate,
+    meter: &mut Meter<'_>,
+    detached: bool,
+) -> Result<(), Error> {
     if candidate.rows.len() > ROWS || candidate.supports.len() > SUPPORTS {
         return Err(Error::Limit);
     }
@@ -51,6 +70,10 @@ pub(super) fn verify(
             return Err(Error::Fidelity);
         }
         for column in 0..tuple.values.len() {
+            if detached {
+                meter.charge()?;
+                meter.reserve(64, 0, 0)?;
+            }
             relations
                 .entry((tuple.predicate(), tuple.polarity(), column))
                 .or_default()
@@ -59,12 +82,19 @@ pub(super) fn verify(
     }
     for ((_, _, column), rows) in &mut relations {
         meter.charge()?;
-        rows.sort_unstable_by_key(|(row, _)| row.values.get(*column));
+        if detached {
+            meter.reserve(0, rows.len(), std::mem::size_of::<Fact<'_>>())?;
+            let mut scratch = rows.clone();
+            sort_columns(rows, &mut scratch, *column, meter)?;
+        } else {
+            rows.sort_unstable_by_key(|(row, _)| row.values.get(*column));
+        }
     }
     let mut seen = BTreeSet::new();
     for (name, rule) in &schema.clauses {
         let literals = rule.body.iter().collect::<Vec<_>>();
         let mut replay = Replay {
+            detached,
             relations: &relations,
             candidate,
             meter,
@@ -82,7 +112,47 @@ pub(super) fn verify(
     Ok(())
 }
 
+// The detached checker must stop on the exact comparison that exhausts
+// its common budget. The maximum recursion depth is log2(ROWS).
+fn sort_columns<'a>(
+    rows: &mut [Fact<'a>],
+    scratch: &mut [Fact<'a>],
+    column: usize,
+    meter: &mut Meter<'_>,
+) -> Result<(), Error> {
+    if rows.len() < 2 {
+        return Ok(());
+    }
+    let middle = rows.len() / 2;
+    let (left, right) =
+        rows.split_at_mut_checked(middle).ok_or(Error::Fidelity)?;
+    let (a, b) = scratch
+        .split_at_mut_checked(middle)
+        .ok_or(Error::Fidelity)?;
+    sort_columns(left, a, column, meter)?;
+    sort_columns(right, b, column, meter)?;
+    let mut l = left.iter().peekable();
+    let mut r = right.iter().peekable();
+    for target in scratch.iter_mut() {
+        let take_left = match (l.peek(), r.peek()) {
+            (Some((x, _)), Some((y, _))) => {
+                meter.charge()?;
+                x.values.get(column) <= y.values.get(column)
+            },
+            (Some(_), None) => true,
+            _ => false,
+        };
+        *target = *(if take_left { l.next() } else { r.next() })
+            .ok_or(Error::Fidelity)?;
+    }
+    for (row, &value) in rows.iter_mut().zip(scratch.iter()) {
+        *row = value;
+    }
+    Ok(())
+}
+
 struct Replay<'a, 'b, 'c> {
+    detached: bool,
     relations: &'a Relations<'a>,
     candidate: &'c Candidate,
     meter: &'a mut Meter<'b>,
@@ -101,10 +171,18 @@ impl Replay<'_, '_, '_> {
     ) -> Result<(), Error> {
         self.meter.charge()?;
         let Some((&literal, rest)) = body.split_first() else {
+            if self.detached {
+                for _ in &self.head.arguments {
+                    self.meter.charge()?;
+                }
+            }
             return self.record(assignment, latest);
         };
         let mut best: Option<&[Fact<'_>]> = None;
         for (column, term) in literal.arguments.iter().enumerate() {
+            if self.detached {
+                self.meter.charge()?;
+            }
             let key = (literal.predicate.as_str(), literal.polarity, column);
             let Some(rows) = self.relations.get(&key) else {
                 return Ok(());
@@ -131,6 +209,9 @@ impl Replay<'_, '_, '_> {
             }
             let mut env = assignment.clone();
             for (expr, value) in literal.arguments.iter().zip(&tuple.values) {
+                if self.detached {
+                    self.meter.charge()?;
+                }
                 if let Some(bound) = resolve(expr, &env) {
                     if bound != value {
                         continue 'row;
