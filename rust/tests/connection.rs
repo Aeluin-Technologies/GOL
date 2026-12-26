@@ -126,6 +126,26 @@ fn empty_answers_and_failed_rechecks_cannot_be_laundered() -> TestResult {
         )
     };
     let mut ctx = fresh()?;
+    #[cfg(panic = "unwind")]
+    {
+        let mut interrupted = fresh()?;
+        let failed =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                query.answer(
+                    &mut interrupted,
+                    Atom(0),
+                    &Reference,
+                    |stage, _| {
+                        if stage == Stage::Release {
+                            std::panic::resume_unwind(Box::new("interrupted"));
+                        }
+                        Some(scope)
+                    },
+                )
+            }));
+        assert!(failed.is_err());
+        assert!(interrupted.current_label().is_err());
+    }
     let calls = Cell::new(0);
     let result = query.answer(&mut ctx, Atom(0), &Reference, |_, _| {
         calls.set(calls.get() + 1);
