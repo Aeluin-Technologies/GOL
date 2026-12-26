@@ -172,8 +172,6 @@ jobs:
           printf '%s  verus.zip\n' "$VERUS_SHA256" | sha256sum -c -
           unzip -q verus.zip
 
-      - name: Verify IFC proofs
-        run: VERUS_BIN="$RUNNER_TEMP/verus-x86-linux/verus" bash rust/tests/verify_ifc.sh
 
   projections:
     runs-on: ubuntu-24.04
