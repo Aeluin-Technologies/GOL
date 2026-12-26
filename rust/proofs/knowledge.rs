@@ -26,7 +26,112 @@ fn step_or_missing(body: bool, known: bool) {
     }
 }
 
+#[verus_verify]
+fn interval_partition(start: i64, middle: i64, end: i64, t: i64) {
+    let a = kernel::within(start, middle, t);
+    let b = kernel::within(middle, end, t);
+    let whole = kernel::within(start, end, t);
+    proof! {
+        assert(!(a && b));
+        assert(start <= middle && middle <= end ==> (whole == (a || b)));
+        assert(start >= end ==> !whole);
+    }
+}
+
+#[verus_verify]
+fn dimensional_admission(kind: bool, dimensions: bool, a: i8, b: i8) {
+    let accept = kernel::compatible(kind, dimensions);
+    let combined = kernel::exponent(a, b, false);
+    proof! { assert(accept == (kind && dimensions)); }
+    if let Some(axis) = combined {
+        let restored = kernel::exponent(axis, b, true);
+        proof! { assert(restored == Some(a)); }
+    }
+}
+
+#[verus_verify]
+fn coordinate_arithmetic(a: i64, b: u32, c: i64, d: u32) {
+    let product = kernel::product(a, c);
+    let plus = kernel::shift(a, b, c, d, false);
+    let minus = kernel::shift(a, b, c, d, true);
+    proof! {
+        assert(product == a * c);
+        assert(plus + minus == 2 * (a * d));
+        assert(plus - minus == 2 * (b * c));
+    }
+}
+
+#[verus_verify]
+fn topological_step(source: usize, target: usize) {
+    let accepts = kernel::precedes(source, target);
+    let reverse = kernel::precedes(target, source);
+    proof! {
+        assert(accepts ==> source < target && !reverse);
+        assert(source == target ==> !accepts && !reverse);
+    }
+}
+
+#[verus_verify]
+fn grounding_digit(count: usize, width: usize, limit: usize, rank: usize) {
+    let size = kernel::bounded_product(count, width, limit);
+    let pair = kernel::coordinate(rank, width);
+    if let Some(n) = size {
+        if rank < n {
+            proof! {
+                assert(n == count * width);
+                assert(width > 0) by (nonlinear_arith)
+                    requires n == count * width, rank < n;
+                assert(pair.is_some());
+            }
+            if let Some((outer, inner)) = pair {
+                proof! {
+                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(rank as int, width as int);
+                    assert(inner < width);
+                    assert(rank == outer * width + inner) by (nonlinear_arith)
+                        requires rank == width * outer + inner;
+                    assert(outer < count) by (nonlinear_arith)
+                        requires rank == outer * width + inner, width > 0,
+                            rank < count * width, inner >= 0;
+                }
+            }
+        }
+    }
+}
+
 verus! {
+
+// The relation is arbitrary. It may include edges inferred from writes,
+// triggers or pipeline declarations. A path has at least one node.
+spec fn ordered(edge: spec_fn(int,int) -> bool, rank: spec_fn(int) -> int) -> bool {
+    forall |a: int, b: int| #[trigger] edge(a,b) ==> rank(a) < rank(b)
+}
+
+spec fn walk(edge: spec_fn(int,int) -> bool, path: Seq<int>) -> bool
+    decreases path.len()
+{
+    path.len() > 0 && (path.len() == 1 || (
+        walk(edge,path.drop_last()) && edge(path.drop_last().last(), path.last())
+    ))
+}
+
+proof fn no_operational_cycle(
+    edge: spec_fn(int,int) -> bool, rank: spec_fn(int) -> int, path: Seq<int>,
+)
+    requires ordered(edge,rank), walk(edge,path), path.len() > 1,
+    ensures rank(path[0]) + path.len() - 1 <= rank(path.last()), path[0] != path.last(),
+    decreases path.len()
+{
+    let prefix = path.drop_last();
+    assert(prefix[0] == path[0]);
+    assert(edge(prefix.last(),path.last()));
+    assert(rank(prefix.last()) < rank(path.last()));
+    if prefix.len() > 1 {
+        no_operational_cycle(edge,rank,prefix);
+    } else {
+        assert(prefix.last() == prefix[0]);
+    }
+}
+
 
 struct Rule {
     body: ISet<int>,
