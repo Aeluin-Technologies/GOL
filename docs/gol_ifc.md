@@ -77,15 +77,23 @@ normal Rust builds. The pinned verifier is `0.2026.10.04.426d8b0`, using Rust
 `VERUS_BIN` for installations outside PATH. No `assume`, `admit`,
 `external_body` or replacement implementation bypasses verification.
 
-The proofs cover numeric join bounds and lattice laws, read clearance,
-monotonic state, sticky failure, numeric no-write-down, and conjunctive
-obligations. A public calculation remains writable independently of high
-maximum clearance. These are universally quantified properties of executable
-functions. Dynamic `BTreeSet` compartments and allowlists, async locks,
-runtime evidence, dependency collection, storage and policy engines are
-outside the proof. Their dimensions enter the numeric kernel through a
-predicate checked by ordinary Rust. Generated tests cover all 262,144 pairs
-in a 512-label fixture lattice and deterministic triples.
+The [refinement argument](proof-model.md) maps the Rust labels to the
+product order. The executable kernel proves numeric bounds, read clearance,
+monotone state, sticky failure, the conjunction of compartment and release
+checks, resource binding and no-write-down. The deterministic writer lemma
+proves an equivalence, including permission for low inputs under a high
+ceiling. Resource predicates require owner, tenant and revision evidence at
+both primary and related checks. Only the host can establish authenticity,
+complete collection, current revision and decision freshness.
+
+The set model proves partial order, least upper and greatest lower bounds,
+absorption for redundant observations, purpose and destination preservation,
+union of obligations, revocation and exact expansion given faithful vector
+interning. The insertion and extension lemmas cover fresh and equal nodes. Scoped map updates preserve foreign entries. Appending a verified page preserves the original prefix, conditional on exact page identity. The Rust
+collection implementation, equality and string encoding are trusted. A
+16,384-pair independent membership oracle covers missing, empty, singleton
+and distinct lists in addition to the 512-label fixture lattice. The
+verification does not cover serialization, hashes, async locks or storage.
 
 This does not prove application-wide non-interference or process isolation,
 or verify SpiceDB, Cedar or FlatBuffers. The design follows the distinction

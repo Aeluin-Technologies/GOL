@@ -17,4 +17,4 @@ proof="$(dirname "$0")/../proofs/ifc.rs"
 work=$(mktemp -d "${TEST_TMPDIR:-${TMPDIR:-/tmp}}/gol-proof.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 "$verifier" "$proof" --no-cheating --compile -o "$work/ifc-verified" | tee "$work/report"
-grep -Eq 'verification results:: (1[3-9]|[2-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
+grep -Eq 'verification results:: (2[8-9]|[3-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
