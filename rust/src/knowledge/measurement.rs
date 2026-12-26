@@ -1,9 +1,10 @@
 //! Exact arithmetic over bounded dimensions and affine coordinates.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroU32;
 
-use crate::SymbolRef;
+use crate::{SymbolRef, knowledge_kernel};
 
 /// Reasons why an exact measurement cannot be represented or converted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,7 +59,7 @@ impl Dimension {
     ///
     /// Rejects overflow on any axis.
     pub fn product(self, rhs: Self) -> Result<Self, MeasurementError> {
-        self.combine(rhs, i8::checked_add)
+        self.combine(rhs, false)
     }
 
     /// Computes the dimension of a quotient.
@@ -67,16 +68,17 @@ impl Dimension {
     ///
     /// Rejects overflow on any axis.
     pub fn quotient(self, rhs: Self) -> Result<Self, MeasurementError> {
-        self.combine(rhs, i8::checked_sub)
+        self.combine(rhs, true)
     }
 
     fn combine(
         mut self,
         rhs: Self,
-        op: fn(i8, i8) -> Option<i8>,
+        divide: bool,
     ) -> Result<Self, MeasurementError> {
         for (lhs, right) in self.0.iter_mut().zip(rhs.0) {
-            *lhs = op(*lhs, right).ok_or(MeasurementError::Exponent)?;
+            *lhs = knowledge_kernel::exponent(*lhs, right, divide)
+                .ok_or(MeasurementError::Exponent)?;
         }
         Ok(self)
     }
@@ -147,9 +149,12 @@ impl Rational {
     // Products use at most 126 magnitude bits. Sums of two cross-products
     // use at most 96. Narrow only after reducing each elementary result.
     fn multiply(self, factor: Self) -> Result<Self, MeasurementError> {
-        let (a, b) = self.wide();
-        let (c, d) = factor.wide();
-        Self::reduce(a * c, b * d)
+        let (a, b) = self.parts();
+        let (c, d) = factor.parts();
+        Self::reduce(
+            knowledge_kernel::product(a, c),
+            i128::from(b) * i128::from(d),
+        )
     }
 
     fn divide_by_scale(self, scale: Self) -> Result<Self, MeasurementError> {
@@ -163,13 +168,16 @@ impl Rational {
         offset: Self,
         direction: Direction,
     ) -> Result<Self, MeasurementError> {
-        let (a, b) = self.wide();
-        let (c, d) = offset.wide();
-        let numerator = match direction {
-            Direction::ToBase => a * d + b * c,
-            Direction::FromBase => a * d - b * c,
-        };
-        Self::reduce(numerator, b * d)
+        let (a, b) = self.parts();
+        let (c, d) = offset.parts();
+        let numerator = knowledge_kernel::shift(
+            a,
+            b,
+            c,
+            d,
+            matches!(direction, Direction::FromBase),
+        );
+        Self::reduce(numerator, i128::from(b) * i128::from(d))
     }
 }
 
@@ -222,6 +230,50 @@ impl Unit {
     #[must_use]
     pub const fn dimension(&self) -> Dimension {
         self.dimension
+    }
+}
+
+/// Immutable catalog of at most 4,096 unit symbols in one authorized snapshot.
+pub struct Catalog {
+    units: BTreeMap<SymbolRef, Unit>,
+}
+
+impl Catalog {
+    /// Indexes authenticated definitions and checks nominal coherence.
+    /// The caller verifies the exact source pin and complete catalog.
+    ///
+    /// # Errors
+    ///
+    /// Rejects redefinitions, competing dimensions for a kind and capacity
+    /// overflow. A new revision requires a fresh catalog.
+    pub fn new(
+        definitions: impl IntoIterator<Item = (SymbolRef, Unit)>,
+    ) -> Result<Self, super::Unavailable> {
+        let mut units = BTreeMap::new();
+        let mut kinds = BTreeMap::new();
+        for (symbol, unit) in definitions {
+            if units.len() >= 4096 ||
+                kinds
+                    .insert(unit.kind.clone(), unit.dimension)
+                    .is_some_and(|prior| prior != unit.dimension) ||
+                units.insert(symbol, unit).is_some()
+            {
+                return Err(super::Unavailable);
+            }
+        }
+        Ok(Self { units })
+    }
+
+    /// Looks up a unit at the exact declared module revision.
+    ///
+    /// # Errors
+    ///
+    /// Reports an unresolved symbol without guessing another revision.
+    pub fn resolve(
+        &self,
+        symbol: &SymbolRef,
+    ) -> Result<&Unit, super::Unavailable> {
+        self.units.get(symbol).ok_or(super::Unavailable)
     }
 }
 
@@ -285,9 +337,10 @@ impl<'a> Quantity<'a> {
         self,
         target: &Unit,
     ) -> Result<Quantity<'_>, MeasurementError> {
-        if self.unit.kind != target.kind ||
-            self.unit.dimension != target.dimension
-        {
+        if !knowledge_kernel::compatible(
+            self.unit.kind == target.kind,
+            self.unit.dimension == target.dimension,
+        ) {
             return Err(MeasurementError::Incompatible);
         }
         let scaled = self.value.multiply(self.unit.scale)?;

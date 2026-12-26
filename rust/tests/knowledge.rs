@@ -22,23 +22,16 @@ fn symbol(name: &str, major: u64) -> Result<SymbolRef, Box<dyn Error>> {
 #[cfg(feature = "parser")]
 #[test]
 fn standard_modules_resolve_as_one_exact_project() -> TestResult {
+    use galadril_ontology::knowledge::standard_sources;
     use galadril_ontology::semantic::{Environment, analyze_project};
-    use galadril_ontology::syntax::parse_source;
+    use galadril_ontology::syntax::parse_sources;
     use galadril_ontology::{ExternalTypeRegistry, OntologyId};
 
-    let foundation = parse_source(
-        "foundation.gol",
-        include_str!("../../std/foundation.gol"),
-    )?;
-    let measurement = parse_source(
-        "measurement.gol",
-        include_str!("../../std/measurement.gol"),
-    )?;
-    let evidence =
-        parse_source("evidence.gol", include_str!("../../std/evidence.gol"))?;
+    let sources = parse_sources(standard_sources().into_iter().take(3))
+        .collect::<Result<Vec<_>, _>>()?;
     let registry = ExternalTypeRegistry::default();
     let env = Environment::new(&registry);
-    let project = analyze_project(&[foundation, measurement, evidence], &env)?;
+    let project = analyze_project(&sources, &env)?;
     assert_eq!(project.modules().len(), 3);
     let contracts: [(&str, &[&str]); 3] = [
         (
@@ -696,7 +689,8 @@ mod protected {
         let mut history = SecuredHistory::new(
             Statement::new(symbol("Model", 1)?, NonZeroU64::MIN),
             source(1)?,
-        );
+            2,
+        )?;
         let statement = row(Attitude::Support, 1, None)?;
         assert!(
             history
@@ -718,11 +712,33 @@ mod protected {
             Dependency::new(partition, [2; 32], secret.clone())?,
         )?;
         assert_eq!(first, NonZeroU32::MIN);
+        let mut incomplete = context()?;
+        assert!(
+            history
+                .assess(
+                    &gate,
+                    &mut incomplete,
+                    Cut::at(RecordedAt(1)),
+                    ValidAt(5),
+                    |_, _| Some(partition)
+                )
+                .is_err()
+        );
+        assert!(incomplete.current_label().is_err());
         history.append(
             row(Attitude::Withdraw, 2, Some(first))?,
             Basis::Retraction,
             source(3)?,
         )?;
+        assert!(
+            history
+                .append(
+                    row(Attitude::Support, 3, None)?,
+                    Basis::Assertion,
+                    source(5)?
+                )
+                .is_err()
+        );
         let cut = Cut::at(RecordedAt(2));
         let mut calls = Vec::new();
         let mut ctx = context()?;
@@ -895,5 +911,82 @@ fn operational_rows_reject_surrogate_keys_and_ambiguous_values() -> TestResult
         .fields
         .insert("denominator".to_owned(), json!("0"));
     assert!(ObservationRecord::decode(&observation).is_err());
+    Ok(())
+}
+
+#[cfg(feature = "archive")]
+#[test]
+fn pinned_history_cannot_skip_or_substitute_an_instance_revision() -> TestResult
+{
+    use galadril_ontology::Classification;
+    use galadril_ontology::authorization::{Clearance, Computation, Flow};
+    use galadril_ontology::connection::Connection;
+    use galadril_ontology::instance::InstanceBody;
+    use galadril_ontology::knowledge::{
+        Cut, Dependency, Gate, Partition, Revision, SecuredHistory,
+    };
+    use serde_json::json;
+    let partition = Partition::new([1; 32], [2; 32])?;
+    let public = Flow::new(Classification::Public);
+    let source = |key| Dependency::new(partition, [key; 32], public.clone());
+    let mut snapshot = serde_json::from_value::<InstanceBody>(
+        json!({"fields":{
+            "modelModule":"test.catalog","modelVersion":"1.0.0","modelName":"Climate",
+            "statementId":"2","revisionCount":"1","commitment":"03".repeat(32)
+        }}),
+    )?;
+    assert!(SecuredHistory::from_manifest(&snapshot, source(1)?).is_err());
+    snapshot
+        .fields
+        .insert("commitment".to_owned(), json!("02".repeat(32)));
+    let mut history = SecuredHistory::from_manifest(&snapshot, source(1)?)?;
+    let mut record = serde_json::from_value::<InstanceBody>(
+        json!({"fields":{
+            "modelModule":"test.catalog","modelVersion":"1.0.0","modelName":"Climate",
+            "statementId":"2","revision":"1","startMicros":"5","endMicros":"10","producedMicros":"8",
+            "recordedMicros":"9","basis":"Observation","attitude":"Support"
+        }}),
+    )?;
+    let row = Revision::decode(&record)?;
+    record.fields.insert("revision".to_owned(), json!("2"));
+    assert!(
+        history
+            .append_revision(&Revision::decode(&record)?, source(2)?)
+            .is_err()
+    );
+    record.fields.insert("revision".to_owned(), json!("1"));
+    record
+        .fields
+        .insert("modelVersion".to_owned(), json!("2.0.0"));
+    assert!(
+        history
+            .append_revision(&Revision::decode(&record)?, source(2)?)
+            .is_err()
+    );
+    assert_eq!(history.append_revision(&row, source(2)?)?, NonZeroU32::MIN);
+    assert!(history.append_revision(&row, source(2)?).is_err());
+    let route = Connection {
+        purpose: "Review".parse()?,
+        destination: "Internal".parse()?,
+    };
+    let request = source(3)?;
+    let gate = Gate {
+        control: &request,
+        sink: &public,
+        route: &route,
+    };
+    let mut context = Computation::from_inputs(
+        Clearance::new(Classification::Public),
+        public.clone(),
+    )?;
+    let result = history.assess(
+        &gate,
+        &mut context,
+        Cut::at(RecordedAt(9)),
+        ValidAt(5),
+        |_, _| Some(partition),
+    )?;
+    assert_eq!(result.value().supports(), &[1]);
+    assert_eq!(result.partition().commitments(), ([1; 32], [2; 32]));
     Ok(())
 }

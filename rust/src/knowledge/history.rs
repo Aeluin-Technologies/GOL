@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64};
 
-use crate::SymbolRef;
+use crate::{SymbolRef, knowledge_kernel};
 
 /// A failed append leaves the historical prefix unchanged.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -74,7 +74,19 @@ impl Interval {
     /// boundary.
     #[must_use]
     pub fn contains(self, instant: ValidAt) -> bool {
-        self.start <= instant && instant < self.end
+        knowledge_kernel::within(self.start.0, self.end.0, instant.0)
+    }
+
+    /// Returns the common interval. Merely touching intervals are disjoint.
+    #[must_use]
+    pub fn intersection(self, other: Self) -> Option<Self> {
+        Self::new(self.start.max(other.start), self.end.min(other.end)).ok()
+    }
+
+    /// Requires every instant of the other interval to belong to this one.
+    #[must_use]
+    pub fn encloses(self, other: Self) -> bool {
+        self.start <= other.start && other.end <= self.end
     }
 
     /// Returns the inclusive start and exclusive end.
@@ -122,6 +134,46 @@ pub enum Attitude {
     Hypothesis,
     /// A retraction with no replacement evidence.
     Withdraw,
+}
+
+/// Provenance category of a claim. A category is never proof of its truth.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Basis {
+    /// An admitted explicit assertion in the model.
+    Assertion,
+    /// An observed measurement interpreted under a pinned procedure.
+    Observation,
+    /// A candidate explanation, without logical force.
+    Hypothesis,
+    /// A deduction independently checked against the exact premises.
+    Proof,
+    /// An independently admitted counterexample.
+    Refutation,
+    /// A forecast, distinct from an actual observation.
+    Prediction,
+    /// A proposed experimental assignment, never an execution grant.
+    Intervention,
+    /// Withdrawal of an earlier row.
+    Retraction,
+}
+
+impl Basis {
+    /// Checks a necessary condition on the claimed source category.
+    /// Hosts must verify the supporting material separately.
+    #[must_use]
+    pub fn admits(self, attitude: Attitude) -> bool {
+        match self {
+            Self::Assertion | Self::Observation => {
+                matches!(attitude, Attitude::Support | Attitude::Refute)
+            },
+            Self::Proof => attitude == Attitude::Support,
+            Self::Refutation => attitude == Attitude::Refute,
+            Self::Hypothesis | Self::Prediction | Self::Intervention => {
+                attitude == Attitude::Hypothesis
+            },
+            Self::Retraction => attitude == Attitude::Withdraw,
+        }
+    }
 }
 
 /// One assertion, optionally replacing a prior local revision in full.
@@ -207,6 +259,41 @@ impl fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
+/// A recording cut including every tied assertion or ending at a precise
+/// local revision. The latter must match the specified recording time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cut {
+    recorded: RecordedAt,
+    through: Option<NonZeroU32>,
+}
+
+impl Cut {
+    /// Includes every revision recorded at or before this instant.
+    #[must_use]
+    pub const fn at(recorded: RecordedAt) -> Self {
+        Self {
+            recorded,
+            through: None,
+        }
+    }
+
+    /// Stops inclusively at a revision, even when later records have the
+    /// same timestamp. A mismatch fails instead of moving the boundary.
+    #[must_use]
+    pub const fn through(recorded: RecordedAt, revision: NonZeroU32) -> Self {
+        Self {
+            recorded,
+            through: Some(revision),
+        }
+    }
+
+    /// Returns the timestamp and optional exact inclusive revision.
+    #[must_use]
+    pub const fn boundary(self) -> (RecordedAt, Option<NonZeroU32>) {
+        (self.recorded, self.through)
+    }
+}
+
 /// One immutable-prefix history in an externally authenticated partition.
 ///
 /// The host owns the append path and preserves the order of tied timestamps.
@@ -214,6 +301,7 @@ impl std::error::Error for Unavailable {}
 pub struct History {
     statement: Statement,
     entries: Vec<Assertion>,
+    replaced: BTreeSet<NonZeroU32>,
 }
 
 impl History {
@@ -223,7 +311,14 @@ impl History {
         Self {
             statement,
             entries: Vec::new(),
+            replaced: BTreeSet::new(),
         }
+    }
+
+    /// Returns the scope of every row in this history.
+    #[must_use]
+    pub const fn statement(&self) -> &Statement {
+        &self.statement
     }
 
     /// Appends an assertion and returns its one-based local revision.
@@ -251,10 +346,7 @@ impl History {
             .and_then(NonZeroU32::new)
             .ok_or(HistoryError::Capacity)?;
         if let Some(prior) = assertion.replaces &&
-            (prior >= revision ||
-                self.entries
-                    .iter()
-                    .any(|entry| entry.replaces == Some(prior)))
+            (prior >= revision || !self.replaced.insert(prior))
         {
             return Err(HistoryError::StalePredecessor);
         }
@@ -278,11 +370,47 @@ impl History {
         cutoff: RecordedAt,
         authorize: impl FnOnce(&Statement, RecordedAt) -> Result<(), Unavailable>,
     ) -> Result<Snapshot<'_>, Unavailable> {
-        authorize(&self.statement, cutoff)?;
-        let end = self
-            .entries
-            .partition_point(|entry| entry.recorded <= cutoff);
+        self.snapshot_at(Cut::at(cutoff), |statement, _| {
+            authorize(statement, cutoff)
+        })
+    }
+
+    /// Authorizes a complete recording prefix with an optional tie breaker.
+    /// The host authenticates the same pinned partition as for
+    /// [`History::snapshot`], including the precise revision if supplied.
+    ///
+    /// # Errors
+    ///
+    /// Denials, missing revisions and mismatched timestamps fail uniformly.
+    pub fn snapshot_at(
+        &self,
+        cut: Cut,
+        authorize: impl FnOnce(&Statement, Cut) -> Result<(), Unavailable>,
+    ) -> Result<Snapshot<'_>, Unavailable> {
+        authorize(&self.statement, cut)?;
+        self.authorized_prefix(cut)
+    }
+
+    pub(super) fn authorized_prefix(
+        &self,
+        cut: Cut,
+    ) -> Result<Snapshot<'_>, Unavailable> {
+        let end = match cut.through {
+            Some(revision) => {
+                usize::try_from(revision.get()).map_err(|_| Unavailable)?
+            },
+            None => self
+                .entries
+                .partition_point(|entry| entry.recorded <= cut.recorded),
+        };
         let entries = self.entries.get(..end).ok_or(Unavailable)?;
+        if cut.through.is_some() &&
+            entries
+                .last()
+                .is_none_or(|last| last.recorded != cut.recorded)
+        {
+            return Err(Unavailable);
+        }
         Ok(Snapshot {
             statement: &self.statement,
             entries,
@@ -330,28 +458,102 @@ impl Snapshot<'_> {
     /// when a correction changes its predecessor's interval.
     #[must_use]
     pub fn status(&self, instant: ValidAt) -> Status {
+        let mut support = false;
+        let mut refute = false;
+        for (_, attitude) in self.active(instant) {
+            support |= attitude == Attitude::Support;
+            refute |= attitude == Attitude::Refute;
+        }
+        Status::from_bits(support, refute)
+    }
+
+    /// Returns the exact currently applicable witnesses by polarity.
+    /// Omitted revisions remain dependencies of the security decision.
+    #[must_use]
+    pub fn assessment(&self, instant: ValidAt) -> Assessment {
+        let mut result = Assessment {
+            supports: Vec::new(),
+            refutations: Vec::new(),
+            hypotheses: Vec::new(),
+        };
+        for (revision, attitude) in self.active(instant) {
+            match attitude {
+                Attitude::Support => result.supports.push(revision),
+                Attitude::Refute => result.refutations.push(revision),
+                Attitude::Hypothesis => result.hypotheses.push(revision),
+                Attitude::Withdraw => {},
+            }
+        }
+        result
+    }
+
+    fn active(
+        &self,
+        instant: ValidAt,
+    ) -> impl Iterator<Item = (u32, Attitude)> {
         let replaced: BTreeSet<_> = self
             .entries
             .iter()
             .filter_map(|row| row.replaces.map(NonZeroU32::get))
             .collect();
-        let mut support = false;
-        let mut refute = false;
-        for (revision, row) in (1u32..).zip(self.entries) {
-            if !replaced.contains(&revision) && row.validity.contains(instant)
-            {
-                match row.attitude {
-                    Attitude::Support => support = true,
-                    Attitude::Refute => refute = true,
-                    Attitude::Hypothesis | Attitude::Withdraw => {},
-                }
-            }
-        }
+        (1u32..)
+            .zip(self.entries)
+            .filter_map(move |(revision, row)| {
+                (!replaced.contains(&revision) &&
+                    row.validity.contains(instant))
+                .then_some((revision, row.attitude))
+            })
+    }
+}
+
+impl Status {
+    /// Combines independent support and refutation in a complete authorized
+    /// model. Inaccessibility must be handled before calling this function.
+    #[must_use]
+    pub const fn from_bits(support: bool, refute: bool) -> Self {
         match (support, refute) {
-            (false, false) => Status::Unknown,
-            (true, false) => Status::Supported,
-            (false, true) => Status::Refuted,
-            (true, true) => Status::Conflicting,
+            (false, false) => Self::Unknown,
+            (true, false) => Self::Supported,
+            (false, true) => Self::Refuted,
+            (true, true) => Self::Conflicting,
         }
+    }
+}
+
+/// One-based local revisions of active contributions. Empty lists describe
+/// one complete authorized prefix, never global nonexistence.
+#[derive(Eq, PartialEq)]
+pub struct Assessment {
+    supports: Vec<u32>,
+    refutations: Vec<u32>,
+    hypotheses: Vec<u32>,
+}
+
+impl Assessment {
+    /// Aggregates positive and negative evidence independently.
+    #[must_use]
+    pub fn status(&self) -> Status {
+        Status::from_bits(
+            !self.supports.is_empty(),
+            !self.refutations.is_empty(),
+        )
+    }
+
+    /// Positive witnesses, in revision order.
+    #[must_use]
+    pub fn supports(&self) -> &[u32] {
+        &self.supports
+    }
+
+    /// Negative witnesses, in revision order.
+    #[must_use]
+    pub fn refutations(&self) -> &[u32] {
+        &self.refutations
+    }
+
+    /// Applicable candidates with no logical force.
+    #[must_use]
+    pub fn hypotheses(&self) -> &[u32] {
+        &self.hypotheses
     }
 }
