@@ -990,3 +990,67 @@ fn pinned_history_cannot_skip_or_substitute_an_instance_revision() -> TestResult
     assert_eq!(result.partition().commitments(), ([1; 32], [2; 32]));
     Ok(())
 }
+
+#[cfg(all(feature = "archive", feature = "parser"))]
+#[test]
+fn standard_actions_compile_with_explicit_read_effects_and_closed_routes()
+-> TestResult {
+    use galadril_ontology::archive::{ArchiveReader, compile_archive};
+    use galadril_ontology::authorization::{
+        AuthorityRevision, CedarInput, Flow, RelationshipInput,
+        SecurityEnvironment,
+    };
+    use galadril_ontology::knowledge::standard_sources;
+    use galadril_ontology::semantic::{Environment, analyze_project};
+    use galadril_ontology::syntax::parse_sources;
+    use galadril_ontology::{
+        Classification, ExternalTypeRegistry, VersionedName,
+    };
+
+    let modules =
+        parse_sources(standard_sources()).collect::<Result<Vec<_>, _>>()?;
+    let registry = ExternalTypeRegistry::default();
+    let project = analyze_project(&modules, &Environment::new(&registry))?;
+    let operations =
+        ModuleVersion::new("gol.operations".parse()?, Version::new(1, 0, 0));
+    for (name, expected) in [("Convert", 3), ("Assess", 1)] {
+        let target = operations.reference(name.parse()?);
+        assert_eq!(
+            project
+                .effects()
+                .get(&target)
+                .ok_or("missing read effects")?
+                .len(),
+            expected
+        );
+    }
+    let authority =
+        |name: &str, pin| -> Result<AuthorityRevision, Box<dyn Error>> {
+            Ok(AuthorityRevision::new(
+                VersionedName::new(name.parse()?, Version::new(1, 0, 0)),
+                [pin; 32],
+            ))
+        };
+    let mut profile = SecurityEnvironment::new(
+        authority("test.profile", 1)?,
+        Flow::new(Classification::Restricted),
+    );
+    assert!(compile_archive(&project, &profile).is_err());
+    profile.relationship = Some(RelationshipInput::new(
+        authority("test.relationship", 2)?,
+        authority("test.bridge", 3)?,
+    ));
+    let mut cedar = CedarInput::new(
+        authority("test.cedar", 4)?,
+        "IAM::Actor".parse()?,
+        "",
+    );
+    cedar.schemas.push("namespace IAM { entity Actor; }".into());
+    profile.cedar = Some(cedar);
+    let archive = compile_archive(&project, &profile)?;
+    let reader = ArchiveReader::open(archive.bytes(), archive.pin())?;
+    assert_eq!(reader.versions().ontologies.len(), 4);
+    assert!(reader.versions().ontologies.contains(&operations));
+    assert_eq!(reader.versions(), archive.versions());
+    Ok(())
+}

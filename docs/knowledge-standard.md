@@ -1,11 +1,12 @@
 # Knowledge standard library, profile 1.0.0
 
 This specification extends the [P1 model](proof-model.md). It adopts selected
-distinctions from the [design review](research.md). The three source modules
+distinctions from the [design review](research.md). The four source modules
 use the existing GOL syntax and exact imports. Their records describe data.
 The Rust knowledge module checks the mathematical operations below. A parsed
 record by itself is insufficient evidence of an admissible observation,
-a valid certificate or an authorized disclosure. GOLC v1 stays unchanged.
+a valid certificate or an authorized disclosure. These modules require no new
+archive tag. Their imports continue to pin the original three 1.0.0 modules.
 
 ## Identity and dependence
 
@@ -19,9 +20,20 @@ modal rigidity and real-world identity reconciliation to the source.
 
 | Exact module | Main contracts | Source |
 | --- | --- | --- |
-| gol.foundation | Identity, individuals, qualities, situations, events, roles, relations and time | [foundation.gol](../std/foundation.gol) |
-| gol.measurement | Quantity kind, dimensions, unit, value, observation and procedure | [measurement.gol](../std/measurement.gol) |
-| gol.evidence | Model, statement, snapshot, assertion, hypothesis, proof, refutation, prediction and intervention | [evidence.gol](../std/evidence.gol) |
+| gol.foundation | Identity, individuals, qualities, situations, events, roles, relations and time | [foundation.gol](../rust/src/knowledge/standard/foundation.gol) |
+| gol.measurement | Quantity kind, dimensions, unit, value, observation and procedure | [measurement.gol](../rust/src/knowledge/standard/measurement.gol) |
+| gol.evidence | Model, statement, snapshot, assertion, hypothesis, proof, refutation, prediction and intervention | [evidence.gol](../rust/src/knowledge/standard/evidence.gol) |
+| gol.operations | Flat observation, unit and evidence records, event participants, history manifest, assessment and conversion | [operations.gol](../rust/src/knowledge/standard/operations.gol) |
+
+The Rust `Identity` key consists of a GOL qualified issuer, a pinned symbol
+and a case-sensitive local ID of 1 through 128 ASCII letters, digits or
+characters in `_-.:`. These are opaque keys, never filenames. A
+`Participation` borrows its individual and situation and checks containment
+of the entire role interval. `Interval::intersection` returns the common
+half-open interval or none. It never subtracts endpoints. A `Quality` pins
+its own identity, bearer and nominal quantity kind. The deployment verifies
+the issuer, existence of each referenced entity, agreement of catalog and
+property kind, participant lifetimes and identity uniqueness within a tenant.
 
 An observation names a feature's quality and procedure. Validity identifies
 the observed phenomenon, production the result event, recording the receiving
@@ -31,6 +43,60 @@ experimental description. It grants no actuator authority. Proofs name a
 checker profile and certificate. Their validity requires independent replay
 against the indicated model and fact snapshot. Statistical evidence remains
 separate. Positive entailment does not establish a causal or empirical claim.
+
+## Compiling a consumer
+
+With the `parser` feature, collect `syntax::parse_sources(knowledge::standard_sources())`
+into a checked vector of syntax trees. Append the consumer tree and pass
+the complete slice to `semantic::analyze_project`. Pin all four sources in
+the publication manifest. Their packaged contents reside under
+`rust/src/knowledge/standard/`. Repository links under `std/` point to the
+same files. No module is injected implicitly.
+
+```gol
+ontology example.weather version "1.0.0" {
+    import gol.operations version "1.0.0" as ops;
+    entity Bulletin {
+        key number: u64;
+        field basis: Ref<ops.ObservationRecord>;
+        field assertion: Ref<ops.EvidenceRevision>;
+    }
+}
+```
+
+The first three modules define the vocabulary. The operational profile has
+flat instance fields for hosts supporting only primitives, options, enums
+and references. It exposes two read-only, idempotent GOL action contracts.
+`Convert` reads the sample and both unit definitions. `Assess` reads the
+complete authenticated snapshot represented by the manifest. The ordinary
+archive compiler records these effect paths. The host must bind each action
+to its checked Rust operation and supply routes, permissions and authorities.
+Compiling an action never opens a route or executes an effect.
+
+With `archive` enabled, validate each operational instance and its definition
+pin against the active authorized publication. Supply the complete admitted
+`InstanceBody` to the corresponding decoder. Values use canonical decimal
+strings, including integer fields, and exact case-sensitive enum tags.
+Fractions are already reduced. Unknown fields, malformed symbols, wrong
+widths, unexpected roles and noncanonical values fail. Each string read by
+the decoder is limited to 256 bytes. Quality and procedure keys are local to
+the issuer in this profile. The host binds the immutable revisions and
+authenticates their uses. The decoder does not look up references or inspect
+supporting documents.
+
+| Input | Rust entry point | Additional checks |
+| --- | --- | --- |
+| `UnitDefinition` | `UnitDefinition::decode` then `Catalog::new` over `into_entry()` | Positive scale, unique unit symbols, one dimension per quantity kind, at most 4,096 definitions |
+| `ObservationRecord` | `ObservationRecord::decode` then `quantity` | Issuer and local keys, exact source symbol, interval and timestamp order |
+| `HistorySnapshot` | `SecuredHistory::from_manifest` | Lowercase hex equality with the externally authenticated 32-byte snapshot commitment, complete bounded revision count |
+| `EvidenceRevision` | `Revision::decode` then `append_revision` | Exact proposition and model, dense numbering, earlier predecessor, admissible basis, temporal consistency |
+
+The manifest commitment identifies the externally sealed snapshot contents.
+Its preimage must exclude its own digest and cover tenant, timeline,
+statement, model, ordered rows, security evidence and complete revision count.
+The issuer also binds the ontology generation, catalog and applicable policies.
+Changing a row requires a new commitment and a new reconstruction. GOL
+compares supplied commitments and cannot authenticate the host's seal.
 
 ## Exact quantities
 
@@ -77,7 +143,10 @@ validity instants have distinct Rust types.
 One history describes one nonzero statement ID in one pinned model and
 authenticated partition. Accept at most 4,096 entries. Position starting at
 one is the local revision. Entries have nondecreasing recording times, and a
-query at a tie includes every row at that time in the supplied snapshot.
+query using `Cut::at` includes every row at that time in the supplied
+snapshot. For a reproducible tie boundary, `Cut::through(r, i)` requires
+that revision i exists and has recording time r. It selects revisions
+1 through i, inclusively. A stale or inconsistent pair fails.
 A correction names one existing unreplaced revision in that history. It replaces
 that whole assertion, including its original validity range. To preserve other
 subranges, explicitly append their evidence. Withdrawal requires a predecessor.
@@ -110,21 +179,65 @@ a withdrawal contributes a bit.
 | 1 | 1 | Conflicting |
 
 This records evidence in one model. It neither derives unrelated facts from
-a conflict nor silently upgrades a hypothesis. The append operation scans
-at most the existing history for a used predecessor. Prefix lookup costs
-O(log n), and the status fold costs O(n log n) time and O(n) space using an
-ordered set of replaced revisions. The snapshot borrows immutable storage.
+a conflict nor silently upgrades a hypothesis. `Assessment` retains separate
+revision lists for support, refutation and hypotheses. An explicit assertion
+or observation may support or refute. A checked proof supports. A refutation
+supplies negative evidence. Hypotheses, predictions and interventions only
+record candidates. Only a retraction can withdraw. The `Basis` enum checks
+these combinations. The host must independently verify a claimed proof or
+counterexample before admission.
+
+A correction checks its predecessor in O(log n) against an ordered set.
+An ordinary append is amortized O(1). Prefix lookup costs O(log n) by
+timestamp or O(1) by exact revision. The status fold costs O(n log n) time
+and O(n) space using the prefix's own set of replaced revisions. The snapshot borrows immutable storage.
 Durability, uniqueness across histories and transaction isolation are host
 obligations.
 
+## Protected evaluation
+
+Use `SecuredHistory::assess` for the action `Assess` and `Gate::convert` for
+`Convert`. A `Partition` pairs nonzero commitments for tenant and immutable
+snapshot. A `Dependency` pairs that scope with a nonzero obligation commitment
+and a conservative flow. The host resolves every commitment to its complete
+live permission requirements. A control dependency covers all prior
+obligations, request selection, route, purpose and branch conditions. The
+boundary additionally covers completeness and absence. Reconstruct history
+in trusted storage before opening any user query. For conversion, supply
+the coordinate, source unit and destination unit dependencies in that order.
+
+The gate checks that every input belongs to the same partition. It observes
+every flow in the ambient computation and verifies the requested release
+before invoking the host. A historical query includes **all** snapshot rows,
+including withdrawn, superseded and later revisions. This can deny a query
+that a more precise isolation proof might admit. It avoids inferring changes
+from metadata or invalidation. An empty history still carries its boundary
+and controls. The number of obligations is bounded by 4,098 per history
+assessment and four per conversion, where each commitment may represent a
+separately bounded host bundle.
+
+The host authorizes the full set before reading and again before returning
+the result, using a consistent authorization revision for each decision.
+Both callbacks must return the expected authenticated partition. The second
+pass must detect revocation. A failed gate, invalid cut, incomplete history
+or failed conversion poisons the computation. `Reviewed` retains the effective
+label, complete obligation commitments and partition. Any later effect
+requires fresh checks at its own commit boundary. Lower-level `History` and
+`Quantity` methods remain pure operations for an already admitted caller.
+They are insufficient as external authorization boundaries.
+
 ## Acceptance and evolution
 
-Check the three modules together with the existing parser and semantic
+Check the four modules together with the existing parser and semantic
 resolver. Exercise exact conversions in both directions, revision mismatch,
 dimension overflow, historical cuts, ties, withdrawals, independent
-counterevidence, refusals and capacity. These are executable checks and
-refinement arguments. No Verus proof of rational arithmetic, the temporal
-fold or the source-to-domain mapping is claimed here.
+counterevidence, refusals and capacity. The production interval membership,
+nominal and dimensional compatibility, exponent operations, widened product
+and signed rational shift numerator call the same scalar functions as the
+Verus harness. Verification results must be read from the exact tested
+revision. Euclidean reduction, full affine round trips, time-source accuracy,
+the historical fold, authorization callbacks, identity resolution and
+source-to-record fidelity remain outside these scalar proofs.
 
 Require an explicit catalog binding and a reviewed adapter for each external
 quantity kind, temporal reference system and identity namespace. SOSA,
