@@ -1,5 +1,7 @@
 //! Type-checked relational templates without Cartesian instantiation.
 
+pub(super) mod replay;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Error, Origin, Polarity, Schema, Tuple, source};
@@ -121,6 +123,14 @@ impl SparseProgram {
             .get(name)
             .filter(|s| s.input)
             .ok_or(Error::Input)?;
+        self.check_values(sig, values)
+    }
+
+    fn check_values<'a>(
+        &self,
+        sig: &super::Signature,
+        values: impl ExactSizeIterator<Item = &'a str>,
+    ) -> Result<(), Error> {
         if sig.domains.len() != values.len() {
             return Err(Error::Type);
         }
