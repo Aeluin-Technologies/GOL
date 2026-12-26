@@ -21,6 +21,9 @@ for lemma in \
     pop_one schedule_keys alternative_supports same_supports unique_rank \
     support_lookup replay_reindex deletion_lift deletion_under \
     enumerate represent resolve_name typed_substitution faithful_premises \
+    table_binding checked_binding repeated_occurrence repeated_witness \
+    dictionary_inverse match_resolution audit_premise audited_grounding \
+    exact_body audited_instance lex_rank exhaustive_origins \
     no_operational_cycle path_obligations sink_authority no_resurrection \
     historical_stability affine_coordinates; do
     if ! grep -q "^proof fn $lemma(" "$knowledge"; then
@@ -60,4 +63,4 @@ trap 'rm -rf "$work"' EXIT
 grep -Eq 'verification results:: (3[4-9]|[4-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
 
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
-grep -Eq 'verification results:: (8[1-9]|9[0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
+grep -Eq 'verification results:: (9[89]|[1-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"

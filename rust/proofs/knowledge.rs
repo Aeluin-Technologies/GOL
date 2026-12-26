@@ -725,9 +725,9 @@ proof fn digit_range(width: Seq<int>, tuple: Seq<int>, i: int)
     }
 }
 
-// Source variables at two occurrences keep the same constant rank and
-// domain identity even if distinct domains have the same size.
-proof fn typed_substitution(
+// Only the metadata table has unique names. Two lookups of the same key
+// necessarily point to the same table row. Source positions are separate.
+proof fn table_binding(
     names: Seq<int>, domains: Seq<int>, width: Seq<int>, rank: int,
     i: int, j: int, key: int,
 )
@@ -748,7 +748,7 @@ proof fn typed_substitution(
 
 // Independent of ID allocation order. A checked two-way dictionary
 // preserves the conjunction even when literals collapse upon substitution.
-proof fn faithful_premises(
+proof fn projected_subset(
     required: ISet<int>, known: ISet<int>, key: spec_fn(int) -> int,
     tuple: spec_fn(int) -> int, body: ISet<int>, facts: ISet<int>,
 )
@@ -1249,5 +1249,509 @@ proof fn deletion_under(
     edit_equivalence(new,full,delta,fresh);
     same_supports(new,full,domain,delta,fresh);
     (delta,fresh)
+}
+
+
+// Constants and bound values are represented by their ranks in the
+// ordered members of their own nominal domain. A variable key is a name,
+// never a syntactic position. A literal carries its resolved signature.
+enum Term {
+    Constant(int),
+    Variable(int),
+}
+
+struct Literal {
+    predicate: int,
+    positive: bool,
+    terms: Seq<Term>,
+    signature: Seq<int>,
+}
+
+struct Variables {
+    names: Seq<int>,
+    domains: Seq<int>,
+    width: Seq<int>,
+    size: spec_fn(int) -> int,
+}
+
+// The map is queried by the inverse auditor. The ordered vector is its
+// projection onto the sorted variable keys. Neither stores a source rank.
+struct Origin {
+    clause: int,
+    lookup: spec_fn(int) -> Option<int>,
+    values: Seq<int>,
+}
+
+spec fn binding_check(v:Variables, o:Origin) -> bool {
+    &&& unique(v.names)
+    &&& positive(v.width)
+    &&& v.names.len() == v.domains.len() == v.width.len() == o.values.len()
+    &&& forall |p:int| 0 <= p < v.names.len() ==> (
+        #[trigger] v.width[p] == (v.size)(v.domains[p])
+        && (o.lookup)(v.names[p]) == Some(o.values[p])
+        && 0 <= o.values[p] < (v.size)(v.domains[p]))
+}
+
+spec fn inspected(v:Variables, l:Literal) -> bool {
+    l.terms.len() == l.signature.len() &&
+    forall |i:int| 0 <= i < l.terms.len() ==> match #[trigger] l.terms[i] {
+        Term::Constant(c) => 0 <= c < (v.size)(l.signature[i]),
+        Term::Variable(k) => exists |p:int| 0 <= p < v.names.len()
+            && #[trigger] v.names[p] == k && v.domains[p] == l.signature[i],
+    }
+}
+
+spec fn value(v:Variables, rank:int, term:Term) -> int {
+    match term {
+        Term::Constant(c) => c,
+        Term::Variable(k) => decode(v.width,rank)[slot(v.names,k)],
+    }
+}
+
+proof fn bounded_digits(width:Seq<int>, digits:Seq<int>)
+    requires width.len() == digits.len(),
+        forall |i:int| 0 <= i < width.len() ==> 0 <= #[trigger] digits[i] < width[i],
+    ensures fits(width,digits),
+    decreases width.len()
+{
+    if width.len() > 0 {
+        assert(0 <= digits[width.len()-1] < width[width.len()-1]);
+        assert forall |i:int| 0 <= i < width.drop_last().len()
+            implies 0 <= #[trigger] digits.drop_last()[i] < width.drop_last()[i] by {
+            assert(0 <= digits[i] < width[i]);
+        }
+        bounded_digits(width.drop_last(),digits.drop_last());
+    }
+}
+
+proof fn checked_binding(v:Variables, o:Origin)
+    requires binding_check(v,o),
+    ensures fits(v.width,o.values),
+        0 <= number(v.width,o.values) < cardinal(v.width),
+        decode(v.width,number(v.width,o.values)) =~= o.values,
+{
+    assert forall |i:int| 0 <= i < v.width.len()
+        implies 0 <= #[trigger] o.values[i] < v.width[i] by {
+        assert(v.width[i] == (v.size)(v.domains[i]));
+    }
+    bounded_digits(v.width,o.values);
+    represent(v.width,o.values);
+}
+
+// A term is resolved independently by nominal lookup in the audit and by
+// the mixed-radix decoder in the source semantics.
+spec fn agrees(o:Origin, term:Term, observed:int) -> bool {
+    match term {
+        Term::Constant(c) => c == observed,
+        Term::Variable(k) => (o.lookup)(k) == Some(observed),
+    }
+}
+
+proof fn typed_substitution(v:Variables, o:Origin, l:Literal, i:int, n:int)
+    requires binding_check(v,o), inspected(v,l),
+        0 <= i < l.terms.len(), n == number(v.width,o.values),
+    ensures 0 <= value(v,n,l.terms[i]) < (v.size)(l.signature[i]),
+        forall |x:int| #[trigger] agrees(o,l.terms[i],x) == (x == value(v,n,l.terms[i])),
+        match l.terms[i] {
+            Term::Constant(c) => value(v,n,l.terms[i]) == c,
+            Term::Variable(k) => 0 <= slot(v.names,k) < v.names.len()
+                && v.domains[slot(v.names,k)] == l.signature[i],
+        },
+{
+    checked_binding(v,o);
+    match l.terms[i] {
+        Term::Constant(_) => {},
+        Term::Variable(k) => {
+            let p = choose |p:int| 0 <= p < v.names.len()
+                && #[trigger] v.names[p] == k && v.domains[p] == l.signature[i];
+            resolve_name(v.names,p);
+            assert(slot(v.names,k) == p);
+            assert(v.width[p] == (v.size)(v.domains[p]));
+            assert((o.lookup)(k) == Some(o.values[p]));
+            assert(value(v,n,l.terms[i]) == o.values[p]);
+        },
+    }
+}
+
+// Both occurrence positions are real indexes in the source. They must be
+// different, and can even be argument positions in the same literal.
+proof fn repeated_occurrence(
+    v:Variables, o:Origin, literals:Seq<Literal>, n:int, k:int,
+    a:int, i:int, b:int, j:int,
+)
+    requires binding_check(v,o), n == number(v.width,o.values),
+        0 <= a < literals.len(), 0 <= b < literals.len(), a != b || i != j,
+        inspected(v,literals[a]), inspected(v,literals[b]),
+        0 <= i < literals[a].terms.len(), 0 <= j < literals[b].terms.len(),
+        literals[a].terms[i] == Term::Variable(k),
+        literals[b].terms[j] == Term::Variable(k),
+    ensures literals[a].signature[i] == literals[b].signature[j],
+        value(v,n,literals[a].terms[i]) == value(v,n,literals[b].terms[j]),
+        (o.lookup)(k) == Some(value(v,n,literals[a].terms[i])),
+        0 <= value(v,n,literals[b].terms[j]) < (v.size)(literals[b].signature[j]),
+{
+    typed_substitution(v,o,literals[a],i,n);
+    typed_substitution(v,o,literals[b],j,n);
+    assert(agrees(o,literals[a].terms[i],value(v,n,literals[a].terms[i])));
+}
+
+struct Ground {
+    predicate: int,
+    positive: bool,
+    values: Seq<int>,
+}
+
+struct Entry {
+    atom: int,
+    tuple: Ground,
+}
+
+struct Dictionary {
+    rows: Seq<Ground>,
+    index: Seq<Entry>,
+}
+
+// BTreeMap iteration yields distinct tuple keys. The audit checks the
+// position and dictionary row for every key. Completeness over unused
+// predicates is unnecessary for the following per-clause correspondence.
+spec fn checked_dictionary(d:Dictionary) -> bool {
+    &&& d.rows.len() == d.index.len()
+    &&& forall |i:int| 0 <= i < d.index.len()
+        ==> #[trigger] d.index[i].atom == i && d.index[i].tuple == d.rows[i]
+    &&& forall |i:int,j:int| 0 <= i < d.index.len() && 0 <= j < d.index.len()
+        && #[trigger] d.index[i].tuple == #[trigger] d.index[j].tuple ==> i == j
+}
+
+spec fn atom_of(d:Dictionary, t:Ground) -> int {
+    choose |i:int| 0 <= i < d.index.len() && #[trigger] d.index[i].tuple == t
+}
+
+proof fn dictionary_inverse(d:Dictionary, id:int)
+    requires checked_dictionary(d), 0 <= id < d.rows.len(),
+    ensures atom_of(d,d.rows[id]) == id,
+        d.index[atom_of(d,d.rows[id])].atom == id,
+{
+    let t = d.rows[id];
+    assert(d.index[id].atom == id);
+    assert(d.index[id].tuple == t);
+    assert(exists |i:int| 0 <= i < d.index.len() && #[trigger] d.index[i].tuple == t);
+    let p = atom_of(d,t);
+    assert(0 <= p < d.index.len() && d.index[p].tuple == t);
+    assert(id == p);
+}
+
+spec fn resolve(v:Variables, n:int, l:Literal) -> Ground {
+    Ground {
+        predicate: l.predicate,
+        positive: l.positive,
+        values: Seq::new(l.terms.len(), |i:int| value(v,n,l.terms[i])),
+    }
+}
+
+// The inverse audit walks a concrete row and the written terms in lockstep.
+// It does not call resolve, atom_of or decode.
+#[verifier::opaque]
+spec fn matches_row(d:Dictionary, o:Origin, l:Literal, id:int) -> bool {
+    &&& 0 <= id < d.rows.len()
+    &&& d.rows[id].predicate == l.predicate
+    &&& d.rows[id].positive == l.positive
+    &&& d.rows[id].values.len() == l.terms.len()
+    &&& forall |i:int| 0 <= i < l.terms.len()
+        ==> #[trigger] agrees(o,l.terms[i],d.rows[id].values[i])
+}
+
+proof fn match_resolution(
+    v:Variables, d:Dictionary, o:Origin, n:int, l:Literal, id:int,
+)
+    requires checked_dictionary(d), binding_check(v,o), inspected(v,l),
+        n == number(v.width,o.values), matches_row(d,o,l,id),
+    ensures 0 <= id < d.rows.len(), d.rows[id] == resolve(v,n,l),
+        atom_of(d,resolve(v,n,l)) == id,
+{
+    reveal(matches_row);
+    let t = resolve(v,n,l);
+    assert forall |i:int| 0 <= i < l.terms.len()
+        implies #[trigger] d.rows[id].values[i] == t.values[i] by {
+        typed_substitution(v,o,l,i,n);
+        assert(agrees(o,l.terms[i],d.rows[id].values[i]));
+        assert(t.values[i] == value(v,n,l.terms[i]));
+    }
+    assert(t.values =~= d.rows[id].values);
+    assert(t == d.rows[id]);
+    dictionary_inverse(d,id);
+}
+
+struct Clause {
+    name: int,
+    head: Literal,
+    body: Seq<Literal>,
+}
+
+spec fn checked_source(v:Variables, c:Clause) -> bool {
+    inspected(v,c.head) && forall |i:int| 0 <= i < c.body.len()
+        ==> #[trigger] inspected(v,c.body[i])
+}
+
+spec fn instance_check(d:Dictionary, o:Origin, c:Clause, r:Rule) -> bool {
+    &&& o.clause == c.name
+    &&& matches_row(d,o,c.head,r.head)
+    &&& forall |i:int| #![trigger c.body[i]] 0 <= i < c.body.len() ==> (
+        exists |id:int| #[trigger] r.body.contains(id)
+            && matches_row(d,o,c.body[i],id))
+    &&& forall |id:int| #[trigger] r.body.contains(id) ==> (
+        exists |i:int| 0 <= i < c.body.len()
+            && #[trigger] matches_row(d,o,c.body[i],id))
+}
+
+
+spec fn premise(v:Variables, d:Dictionary, n:int, c:Clause, i:int) -> int {
+    atom_of(d,resolve(v,n,c.body[i]))
+}
+
+// Forward inclusion also proves existence of each resolved dictionary
+// entry. No total dictionary hypothesis on arbitrary Ground values is used.
+proof fn audit_premise(
+    v:Variables, d:Dictionary, o:Origin, n:int, c:Clause, r:Rule, i:int,
+)
+    requires checked_dictionary(d), binding_check(v,o), checked_source(v,c),
+        n == number(v.width,o.values), instance_check(d,o,c,r), 0 <= i < c.body.len(),
+    ensures r.body.contains(premise(v,d,n,c,i)),
+        0 <= premise(v,d,n,c,i) < d.rows.len(),
+        d.rows[premise(v,d,n,c,i)] == resolve(v,n,c.body[i]),
+{
+    let l = c.body[i];
+    assert(exists |id:int| #[trigger] r.body.contains(id) && matches_row(d,o,l,id));
+    let id = choose |id:int| #[trigger] r.body.contains(id) && matches_row(d,o,l,id);
+    match_resolution(v,d,o,n,l,id);
+}
+
+// The two Rust scans are separate hypotheses in instance_check. The
+// semantic image is derived here, including when two premises coalesce.
+proof fn exact_body(
+    v:Variables, d:Dictionary, o:Origin, n:int, c:Clause, r:Rule, id:int,
+)
+    requires checked_dictionary(d), binding_check(v,o), checked_source(v,c),
+        n == number(v.width,o.values), instance_check(d,o,c,r),
+    ensures r.body.contains(id) == (exists |i:int| 0 <= i < c.body.len()
+            && #[trigger] premise(v,d,n,c,i) == id),
+        r.body.contains(id) ==> 0 <= id < d.rows.len(),
+{
+    if r.body.contains(id) {
+        let i = choose |i:int| 0 <= i < c.body.len()
+            && #[trigger] matches_row(d,o,c.body[i],id);
+        match_resolution(v,d,o,n,c.body[i],id);
+        assert(premise(v,d,n,c,i) == id);
+        assert(exists |j:int| 0 <= j < c.body.len() && #[trigger] premise(v,d,n,c,j) == id);
+    }
+    if exists |i:int| 0 <= i < c.body.len() && #[trigger] premise(v,d,n,c,i) == id {
+        let i = choose |i:int| 0 <= i < c.body.len() && #[trigger] premise(v,d,n,c,i) == id;
+        audit_premise(v,d,o,n,c,r,i);
+    }
+}
+
+proof fn audited_instance(
+    v:Variables, d:Dictionary, o:Origin, n:int, c:Clause, r:Rule,
+)
+    requires checked_dictionary(d), binding_check(v,o), checked_source(v,c),
+        n == number(v.width,o.values), instance_check(d,o,c,r),
+    ensures 0 <= r.head < d.rows.len(), r.head == atom_of(d,resolve(v,n,c.head)),
+        d.rows[r.head] == resolve(v,n,c.head),
+        d.rows[r.head].positive == c.head.positive,
+        d.rows[r.head].predicate == c.head.predicate,
+        forall |id:int| #[trigger] r.body.contains(id) == (exists |i:int|
+            0 <= i < c.body.len() && #[trigger] premise(v,d,n,c,i) == id),
+        forall |i:int| 0 <= i < c.body.len() ==> (
+            d.rows[#[trigger] premise(v,d,n,c,i)].positive == c.body[i].positive
+            && d.rows[premise(v,d,n,c,i)].predicate == c.body[i].predicate
+            && d.rows[premise(v,d,n,c,i)] == resolve(v,n,c.body[i])),
+{
+    match_resolution(v,d,o,n,c.head,r.head);
+    assert forall |id:int| #[trigger] r.body.contains(id) == (exists |i:int|
+        0 <= i < c.body.len() && #[trigger] premise(v,d,n,c,i) == id) by {
+        exact_body(v,d,o,n,c,r,id);
+    }
+    assert forall |i:int| 0 <= i < c.body.len()
+        implies d.rows[#[trigger] premise(v,d,n,c,i)] == resolve(v,n,c.body[i]) by {
+        audit_premise(v,d,o,n,c,r,i);
+    }
+}
+
+spec fn observed(d:Dictionary, known:ISet<int>, t:Ground) -> bool {
+    exists |id:int| #[trigger] known.contains(id) && 0 <= id < d.rows.len() && d.rows[id] == t
+}
+
+// Known is any set of atom keys. Semantic presence uses its directly
+// decoded rows. No hypothesis that known or the body is an exact image.
+proof fn faithful_premises(
+    v:Variables, d:Dictionary, o:Origin, n:int, c:Clause, r:Rule, known:ISet<int>,
+)
+    requires checked_dictionary(d), binding_check(v,o), checked_source(v,c),
+        n == number(v.width,o.values), instance_check(d,o,c,r),
+    ensures r.body.subset_of(known) == (forall |i:int| 0 <= i < c.body.len()
+        ==> #[trigger] observed(d,known,resolve(v,n,c.body[i]))),
+{
+    if r.body.subset_of(known) {
+        assert forall |i:int| 0 <= i < c.body.len()
+            implies #[trigger] observed(d,known,resolve(v,n,c.body[i])) by {
+            audit_premise(v,d,o,n,c,r,i);
+            let id = premise(v,d,n,c,i);
+            assert(known.contains(id));
+        }
+    }
+    if forall |i:int| 0 <= i < c.body.len()
+        ==> #[trigger] observed(d,known,resolve(v,n,c.body[i])) {
+        assert forall |id:int| #[trigger] r.body.contains(id) implies known.contains(id) by {
+            exact_body(v,d,o,n,c,r,id);
+            let i = choose |i:int| 0 <= i < c.body.len() && #[trigger] premise(v,d,n,c,i) == id;
+            let t = resolve(v,n,c.body[i]);
+            assert(observed(d,known,t));
+            let x = choose |x:int| #[trigger] known.contains(x)
+                && 0 <= x < d.rows.len() && d.rows[x] == t;
+            dictionary_inverse(d,x);
+            assert(atom_of(d,t) == x);
+            assert(x == id);
+        }
+    }
+}
+
+// Ordered maps have the same keys for all substitutions. Their value
+// vectors compare by the first differing lexical constant rank.
+spec fn lex_before(a:Seq<int>, b:Seq<int>) -> bool
+    decreases a.len()
+{
+    a.len() == b.len() && a.len() > 0 && (
+        lex_before(a.drop_last(),b.drop_last()) ||
+        (a.drop_last() == b.drop_last() && a.last() < b.last())
+    )
+}
+
+proof fn lex_rank(w:Seq<int>, a:Seq<int>, b:Seq<int>)
+    requires fits(w,a), fits(w,b), positive(w), lex_before(a,b),
+    ensures number(w,a) < number(w,b),
+    decreases w.len()
+{
+    assert(w.len() > 0);
+    let p = w.drop_last();
+    let m = w.last();
+    let x = number(p,a.drop_last());
+    let y = number(p,b.drop_last());
+    let i = a.last();
+    let j = b.last();
+    if lex_before(a.drop_last(),b.drop_last()) {
+        lex_rank(p,a.drop_last(),b.drop_last());
+        assert(x*m + i < y*m + j) by (nonlinear_arith)
+            requires x < y, 0 <= i < m, 0 <= j < m;
+    } else {
+        assert(x == y);
+        assert(i < j);
+    }
+}
+
+spec fn origin_audit(v:Variables, origins:Seq<Origin>) -> bool {
+    &&& positive(v.width)
+    &&& origins.len() == cardinal(v.width)
+    &&& forall |i:int| 0 <= i < origins.len() ==> #[trigger] binding_check(v,origins[i])
+    &&& forall |i:int| 0 < i < origins.len() ==>
+        #[trigger] lex_before(origins[i-1].values,origins[i].values)
+}
+
+proof fn rank_distance(v:Variables, origins:Seq<Origin>, i:int, j:int)
+    requires origin_audit(v,origins), 0 <= i <= j < origins.len(),
+    ensures number(v.width,origins[i].values) + j - i <= number(v.width,origins[j].values),
+    decreases j-i
+{
+    if i < j {
+        rank_distance(v,origins,i,j-1);
+        checked_binding(v,origins[j-1]);
+        checked_binding(v,origins[j]);
+        assert(lex_before(origins[j-1].values,origins[j].values));
+        lex_rank(v.width,origins[j-1].values,origins[j].values);
+    }
+}
+
+// Strict increase and the exact row count leave no gaps for a missing
+// substitution, including for a clause whose variable list is empty.
+proof fn exhaustive_origins(v:Variables, origins:Seq<Origin>, n:int)
+    requires origin_audit(v,origins), 0 <= n < cardinal(v.width),
+    ensures 0 <= n < origins.len(), number(v.width,origins[n].values) == n,
+        origins[n].values =~= decode(v.width,n),
+{
+    let last = origins.len() - 1;
+    checked_binding(v,origins[0]);
+    checked_binding(v,origins[n]);
+    checked_binding(v,origins[last]);
+    rank_distance(v,origins,0,n);
+    rank_distance(v,origins,n,last);
+}
+
+proof fn audited_grounding(
+    v:Variables, d:Dictionary, c:Clause, origins:Seq<Origin>, rules:Seq<Rule>,
+    offset:nat, n:int, known:ISet<int>,
+)
+    requires origin_audit(v,origins), checked_source(v,c), checked_dictionary(d),
+        origins.len() == rules.len(), 0 <= n < cardinal(v.width),
+        forall |i:int| 0 <= i < rules.len() ==> (
+            #[trigger] rules[i].id == offset + i && instance_check(d,origins[i],c,rules[i])),
+    ensures rules[n].id == offset + n, origins[n].clause == c.name,
+        d.rows[rules[n].head] == resolve(v,n,c.head),
+        rules[n].head == atom_of(d,resolve(v,n,c.head)),
+        forall |id:int| #[trigger] rules[n].body.contains(id) == (exists |i:int|
+            0 <= i < c.body.len() && #[trigger] premise(v,d,n,c,i) == id),
+        rules[n].body.subset_of(known) == (forall |i:int| 0 <= i < c.body.len()
+            ==> #[trigger] observed(d,known,resolve(v,n,c.body[i]))),
+{
+    exhaustive_origins(v,origins,n);
+    assert(rules[n].id == offset + n);
+    audited_instance(v,d,origins[n],n,c,rules[n]);
+    faithful_premises(v,d,origins[n],n,c,rules[n],known);
+}
+
+// Exhibit a real pair of occurrences, independent of any assumptions on an
+// input clause. This fails if a future contract imposes argument uniqueness.
+proof fn repeated_witness()
+{
+    let v = Variables {
+        names: seq![7int],
+        domains: seq![9int],
+        width: seq![2int],
+        size: |_:int| 2int,
+    };
+    let o = Origin {
+        clause: 1,
+        lookup: |key:int| if key == 7 { Some(1int) } else { None },
+        values: seq![1int],
+    };
+    let t = Term::Variable(7);
+    let literal = Literal {
+        predicate: 1,
+        positive: false,
+        terms: seq![t,t],
+        signature: seq![9int,9int],
+    };
+    let literals = seq![literal];
+    assert(v.width.drop_last().len() == 0);
+    assert(positive(v.width.drop_last()));
+    assert(positive(v.width));
+    assert(v.names[0] == 7 && v.domains[0] == 9);
+    assert(v.width[0] == 2 && o.values[0] == 1);
+    assert((o.lookup)(7) == Some(1int));
+    assert(binding_check(v,o));
+    assert forall |i:int| 0 <= i < literal.terms.len() implies (
+        match #[trigger] literal.terms[i] {
+            Term::Constant(c) => 0 <= c < (v.size)(literal.signature[i]),
+            Term::Variable(k) => exists |p:int| 0 <= p < v.names.len()
+                && #[trigger] v.names[p] == k && v.domains[p] == literal.signature[i],
+        }
+    ) by {
+        assert(i == 0 || i == 1);
+        assert(literal.terms[i] == t && literal.signature[i] == 9);
+        assert(exists |p:int| 0 <= p < v.names.len()
+            && #[trigger] v.names[p] == 7 && v.domains[p] == literal.signature[i]);
+    }
+    assert(inspected(v,literal));
+    let n = number(v.width,o.values);
+    repeated_occurrence(v,o,literals,n,7,0,0,0,1);
+    assert(value(v,n,literal.terms[0]) == 1);
+    assert(value(v,n,literal.terms[1]) == 1);
 }
 } // verus!
