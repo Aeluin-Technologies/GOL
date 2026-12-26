@@ -118,7 +118,7 @@ fn every_input_even_a_disabled_clause_is_bound() -> TestResult {
         *changed.get_mut(index).ok_or("invalid offset")? ^= 1;
         assert!(verify(pin()?, &source, &changed).is_err());
     }
-    let mut padded = bytes.clone();
+    let mut padded = bytes;
     padded.push(0);
     assert!(verify(pin()?, &source, &padded).is_err());
     padded.resize(37 + 2 * 4097, 0);
