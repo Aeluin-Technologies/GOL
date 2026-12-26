@@ -210,6 +210,12 @@ impl Schema {
             .map(|declaration| &declaration.policy)
     }
 
+    /// Includes open declarations without layouts and built-in primitives
+    /// without declarations when checking for ambiguous local names.
+    pub(crate) fn contains_type_name(&self, name: &str) -> bool {
+        self.declarations.contains_key(name) || self.layouts.contains_key(name)
+    }
+
     /// Enumerates the effective floor of each ground type in name order.
     /// This includes primitives and interfaces but excludes open templates.
     pub fn floors(&self) -> impl Iterator<Item = (&Name, &Requirements)> {

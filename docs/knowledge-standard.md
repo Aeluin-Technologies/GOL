@@ -266,3 +266,24 @@ The host authenticates the definition and resolves the pinned references.
 It retains the original instance, document links, field assertions and
 access restrictions. Decoding the declaration does not validate an external
 run, establish a deduction, admit a payload or authorize disclosure.
+
+### Nominal list views for authorized inputs
+
+With `archive`, construct a `knowledge::ListView` from two bounded list
+expressions in the same authenticated module and GOLT schema. The producer's
+maximum length must fit the consumer's bound. Reading a list of a nominal
+subtype through its parent is allowed. Writing requires identical expressions,
+including the original alias keys. A matching numeric interval alone never
+establishes ancestry.
+
+The host authenticates the project, binds aliases to live access checks and
+supplies the complete history. Call `ListView::observe` in the same checked
+computation, even for an empty list. Its borrowed result retains both endpoint
+requirements, alias references and the observed restrictions. This profile
+limits a read to 4,096 elements and 65,536 bytes in aggregate. The declaration
+can impose a tighter bound. Metadata limits apply before copying policy names.
+
+Recheck access, purpose, destination and all dependencies before release.
+The view establishes compatibility only. Scientific use also requires a
+matching result kind, evidence for the original run and an independent
+admission decision. This change leaves the archive and proof formats intact.
