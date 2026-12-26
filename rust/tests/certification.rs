@@ -214,23 +214,25 @@ fn even_empty_replay_requires_two_fresh_decisions_and_no_write_down()
     );
     assert!(result.model().atoms().is_empty());
     let restored =
-        guard.recover(&mut context()?, result.bytes(), |_, r| {
+        guard.recover(&mut context()?, result.bytes(), [7; 32], |_, r| {
             Some(r.commitment())
         })?;
     assert_eq!(restored.bytes(), result.bytes());
     let mut denied = context()?;
     assert!(
         guard
-            .recover(&mut denied, result.bytes(), |stage, r| (stage ==
-                Stage::Read)
-                .then(|| r.commitment()))
+            .recover(&mut denied, result.bytes(), [7; 32], |stage, r| {
+                (stage == Stage::Read).then(|| r.commitment())
+            })
             .is_err()
     );
     assert!(denied.current_label().is_err());
     let mut corrupted = context()?;
     assert!(
         guard
-            .recover(&mut corrupted, b"broken", |_, r| Some(r.commitment()))
+            .recover(&mut corrupted, b"broken", [7; 32], |_, r| Some(
+                r.commitment()
+            ))
             .is_err()
     );
     assert!(corrupted.current_label().is_err());
@@ -344,9 +346,15 @@ async fn release_cancellation_poison_and_live_recheck() -> TestResult {
         })
         .await?;
     let restored = guard
-        .recover_async(&mut context()?, first.bytes(), |_, r| async move {
-            Some(r.commitment())
-        })
+        .recover_async(
+            &mut context()?,
+            first.bytes(),
+            [7; 32],
+            |_, r| async move {
+                assert_eq!(r.previous(), Some([7; 32]));
+                Some(r.commitment())
+            },
+        )
         .await?;
     guard.snapshot = &next;
     let mut denied = context()?;
@@ -414,5 +422,98 @@ fn previous_sink_and_read_authorization_cannot_be_reused() -> TestResult {
             .revise(&mut context()?, &first, |_, r| Some(r.commitment()))
             .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn same_logical_proof_retains_distinct_physical_custody() -> TestResult {
+    let source = snapshot(1, 1)?;
+    let next = snapshot(2, 0)?;
+    let bytes = prove(&source)?;
+    let low = Flow::new(Classification::Public);
+    let channel = Connection {
+        purpose: "Review".parse()?,
+        destination: "Internal".parse()?,
+    };
+    let mut guard = Guard {
+        pin: pin()?,
+        snapshot: &source,
+        partition: &low,
+        program: &low,
+        control: &low,
+        sink: &low,
+        connection: &channel,
+    };
+    let mut first_grants = Vec::new();
+    let first = guard.recover(
+        &mut context()?,
+        &bytes,
+        [8; 32],
+        |stage, request| {
+            assert_eq!(request.previous(), Some([8; 32]));
+            first_grants.push((stage, request.commitment()));
+            Some(request.commitment())
+        },
+    )?;
+    let mut second_grants = Vec::new();
+    let second = guard.recover(
+        &mut context()?,
+        &bytes,
+        [9; 32],
+        |stage, request| {
+            assert_eq!(request.previous(), Some([9; 32]));
+            second_grants.push((stage, request.commitment()));
+            Some(request.commitment())
+        },
+    )?;
+    assert_eq!(first.bytes(), second.bytes());
+    assert_eq!(first.flow(), second.flow());
+    assert_ne!(first.history(), second.history());
+    assert!(matches!(
+        first_grants.as_slice(),
+        [(Stage::Read, _), (Stage::Release, _)]
+    ));
+    assert!(matches!(
+        second_grants.as_slice(),
+        [(Stage::Read, _), (Stage::Release, _)]
+    ));
+    for (first_grant, second_grant) in first_grants.iter().zip(&second_grants)
+    {
+        assert_ne!(first_grant, second_grant);
+    }
+    for stale_stage in [Stage::Read, Stage::Release] {
+        let mut ctx = context()?;
+        assert!(
+            guard
+                .recover(&mut ctx, &bytes, [9; 32], |stage, request| {
+                    if stage == stale_stage {
+                        first_grants
+                            .iter()
+                            .find(|(prior, _)| *prior == stage)
+                            .map(|(_, digest)| *digest)
+                    } else {
+                        Some(request.commitment())
+                    }
+                })
+                .is_err()
+        );
+        assert!(ctx.current_label().is_err());
+    }
+    let mut missing = context()?;
+    assert!(
+        guard
+            .recover(&mut missing, &bytes, [0; 32], |_, r| Some(
+                r.commitment()
+            ))
+            .is_err()
+    );
+    assert!(missing.current_label().is_err());
+    guard.snapshot = &next;
+    let a =
+        guard.revise(&mut context()?, &first, |_, r| Some(r.commitment()))?;
+    let b =
+        guard.revise(&mut context()?, &second, |_, r| Some(r.commitment()))?;
+    assert_eq!(a.bytes(), b.bytes());
+    assert_ne!(a.history(), b.history());
     Ok(())
 }
