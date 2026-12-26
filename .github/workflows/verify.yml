@@ -178,8 +178,12 @@ jobs:
           export VERUS_BIN="$RUNNER_TEMP/verus-x86-linux/verus"
           bash rust/tests/verify_ifc.sh
           bash rust/proofs/roles/verify.sh
+          bash rust/proofs/types/verify.sh
           "$VERUS_BIN" --crate-type lib --no-cheating \
             rust/src/composition/installed/join/transform/foreign/quota.rs |
+            grep -Fx "verification results:: 2 verified, 0 errors"
+          "$VERUS_BIN" --crate-type lib --no-cheating \
+            rust/src/composition/installed/join/additive/quota.rs |
             grep -Fx "verification results:: 1 verified, 0 errors"
 
   projections:
