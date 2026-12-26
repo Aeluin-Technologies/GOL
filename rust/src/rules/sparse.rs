@@ -7,6 +7,8 @@ use super::{Error, Origin, Polarity, Schema, Tuple, source};
 mod checker;
 mod index;
 mod join;
+mod maintenance;
+mod postings;
 mod wire;
 
 // Physical work limits are on realized data, including the independent replay.

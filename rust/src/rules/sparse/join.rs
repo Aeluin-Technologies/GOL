@@ -186,3 +186,62 @@ fn extend<'a>(
     }
     Some(extended)
 }
+
+/// Survivors arrive at zero. Fresh seeds arrive at one, independent of
+/// their eventual witness depths. Dispatch only pivots with fresh rows.
+pub(super) fn resume(
+    schema: &Schema,
+    result: &mut Candidate,
+    mut index: Index,
+    mut frontier: Vec<Tuple>,
+    meter: &mut Meter<'_>,
+) -> Result<(), Error> {
+    if frontier.is_empty() {
+        return Ok(());
+    }
+    let mut dispatch = std::collections::BTreeMap::new();
+    for (name, clause) in &schema.clauses {
+        for (pivot, literal) in clause.body.iter().enumerate() {
+            meter.charge()?;
+            meter.reserve(256, clause.body.len(), 32)?;
+            dispatch
+                .entry((literal.predicate.as_str(), literal.polarity))
+                .or_insert_with(Vec::new)
+                .push((name, clause, pivot));
+        }
+    }
+
+    let mut round = 0usize;
+    while !frontier.is_empty() {
+        round = round.checked_add(1).ok_or(Error::Limit)?;
+        let mut active = std::collections::BTreeSet::new();
+        for row in frontier.drain(..) {
+            meter.charge()?;
+            active.insert((row.predicate.clone(), row.polarity));
+            index.insert(row, round);
+        }
+        for (name, sign) in active {
+            let Some(pivots) = dispatch.get(&(name.as_str(), sign)) else {
+                continue;
+            };
+            for &(name, clause, pivot) in pivots {
+                meter.charge()?;
+                let mut order: Vec<_> =
+                    clause.body.iter().enumerate().collect();
+                order.sort_by_key(|(i, _)| *i != pivot);
+                Search {
+                    index: &index,
+                    round,
+                    pivot,
+                    name,
+                    head: &clause.head,
+                    next: &mut frontier,
+                    result,
+                    meter,
+                }
+                .visit(&order, &Binding::new())?;
+            }
+        }
+    }
+    Ok(())
+}
