@@ -7,8 +7,8 @@ units use `--no-cheating --compile`. The gate checks key theorem names,
 production bindings, the absence of listed proof escapes and the verified
 count. Counts include auxiliary obligations and termination checks. The
 statements below give the scope of the guarantees. The [isolated Verus
-job](https://github.com/Aeluin-Technologies/GOL/actions/runs/51875723335/job/160383180280)
-at `c6dee7a` reported 81 knowledge checks and zero errors. The isolated
+job](https://github.com/Aeluin-Technologies/GOL/actions/runs/51878359386/job/160391704400)
+at `0a0f1a4` reported 98 knowledge checks and zero errors. The isolated
 branch omits the consuming modules. Its full Rust lint status therefore
 cannot qualify an assembled release.
 
@@ -159,14 +159,66 @@ authorization and has no implication for a change in the rule map.
 mixed-radix encoding, with the last variable varying fastest. All domain
 widths are positive. The empty variable list has one substitution. The
 division step uses the [Verus arithmetic library](https://github.com/verus-lang/verus/blob/main/source/vstd/arithmetic/div_mod.rs).
-`resolve_name` and `typed_substitution` identify repeated variable
-occurrences with the same position, nominal domain and in-range constant
-rank under unique variable names. `faithful_premises` proves conjunction
-equivalence after projection through a dictionary with a checked inverse
-on both required and known tuples. Multiple literals may project to one
-premise. The source parser, lexicographic ordering, head safety check,
-domain validation, polarity separation and establishment of the dictionary
-bijection remain Rust obligations.
+
+### Resolution of typed occurrences
+
+The model follows the inverse checks in
+[`rules/audit.rs`](https://github.com/Aeluin-Technologies/GOL/blob/8c67f93b84c01b39234a9c74404ba594eafb9f89/rust/src/rules/audit.rs)
+on the assembled branch.
+The caller supplies a single checked source clause and its corresponding
+contiguous block of rule rows and origins. Names represent identities within
+the clause. Constant values are their zero-based lexical ranks in their
+own nominal domain. A variable key is distinct from a constant even if
+their numeric representatives coincide.
+
+`table_binding` concerns the table of distinct names only.
+`typed_substitution` reasons about a source argument. Its value from the
+nominal binding lookup must equal the corresponding decoded coordinate.
+A constant is preserved. `repeated_occurrence` uses two distinct pairs
+of literal and argument indices, including positions in one literal.
+Repeated occurrences of a variable must have one nominal domain, one
+in-range rank and the same value. Uniqueness applies to the table of
+variables. No uniqueness condition is imposed on the occurrence sequence.
+`repeated_witness` exhibits two different argument positions in the same
+negative literal with one bound value, without any caller precondition.
+
+`checked_binding` projects the map onto the ordered variable names and
+derives a well-typed digit vector and its inverse rank. `lex_rank`
+transports strict lexicographic order to rank order. `exhaustive_origins`
+derives the exact rank of each origin from adjacent strict increases and
+the cardinality check. The first and last ranks constrain every intervening
+rank. There is no assumption that the generator emitted the right sequence.
+
+### Correspondence between audit and execution
+
+A dictionary row is a triple of predicate, polarity and ordered arguments.
+`dictionary_inverse` derives lookup inversion from the audited positions
+and equal rows for a sequence of distinct map keys. The inverse choice
+is used only after existence is established. `matches_row` checks the
+concrete row identity, polarity, arity, every constant and every binding
+lookup without calling the semantic resolver. `match_resolution` proves
+agreement with the independently defined mixed-radix interpretation.
+
+The premises of `instance_check` mirror the two scans of `check_instance`.
+For each literal there is a matching body key, and for each body key there
+is a matching literal. The head has a separate row check. From these
+checks, `exact_body` and `audited_instance` establish the exact key image,
+including coalescing literals, and the precise head, predicate and polarity.
+`faithful_premises` compares the conjunction with direct observation of
+the decoded rows of any known key set. It uses no premise of exact image
+or of complete knowledge. `audited_grounding` composes these properties
+for each rank in the block with the expected rule identifier offset and
+source clause name. `projected_subset` retains the separate abstract image
+lemma. The audit proof derives the image directly without invoking it.
+
+The trusted boundary includes parsing and matching the named source block
+to the right rows, validating head safety and signatures, preserving sorted
+map order and full iteration, and translating finite domain members to
+ranks. Scope and polarity identity must be represented faithfully in the
+row keys. The proof does not cover enumeration of unused predicates,
+execution of the Rust audit loops, archive parsing or authorization.
+
+### Types, interactions and control dependencies
 
 `refinement_chain` proves transitive interval inclusion and membership.
 `no_operational_cycle` proves strict rank growth of at least the number of
