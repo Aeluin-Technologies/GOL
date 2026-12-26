@@ -15,10 +15,25 @@ for operation in follows covers precedes within compatible exponent product shif
     fi
 done
 
-if ! grep -Fq 'proof fn alternative_supports(' "$knowledge"; then
-    printf 'Missing proof for distinct named supports of equal clauses\n' >&2
-    exit 1
-fi
+for lemma in \
+    sound_prefix exact_entailment complete surviving_facts invalidate retain \
+    dirty_cover finish step_bound revised_under revised_closure pinned_keys \
+    pop_one schedule_keys alternative_supports same_supports unique_rank \
+    enumerate represent resolve_name typed_substitution faithful_premises \
+    no_operational_cycle path_obligations sink_authority no_resurrection \
+    historical_stability affine_coordinates; do
+    if ! grep -q "^proof fn $lemma(" "$knowledge"; then
+        printf 'Missing knowledge proof for %s\n' "$lemma" >&2
+        exit 1
+    fi
+done
+for check in interval_substitution refinement_chain step_or_missing interval_partition \
+    dimensional_admission coordinate_arithmetic topological_step grounding_digit; do
+    if ! grep -q "^fn $check(" "$knowledge"; then
+        printf 'Missing executable knowledge property for %s\n' "$check" >&2
+        exit 1
+    fi
+done
 
 verifier="${VERUS_BIN:-verus}"
 required='0.2026.10.04.426d8b0'
@@ -38,4 +53,4 @@ trap 'rm -rf "$work"' EXIT
 grep -Eq 'verification results:: (2[8-9]|[3-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
 
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
-grep -Eq 'verification results:: [1-9][0-9]+ verified, 0 errors' "$work/knowledge-report"
+grep -Eq 'verification results:: (7[7-9]|[89][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
