@@ -17,6 +17,8 @@ mod protected;
 #[cfg(feature = "archive")]
 mod records;
 #[cfg(feature = "archive")]
+mod roles;
+#[cfg(feature = "archive")]
 mod science;
 #[cfg(feature = "archive")]
 pub use domain::{DomainCode, DomainInput, DomainManifest, FiniteDomain};
@@ -42,6 +44,8 @@ pub use nominal::{ListPosition, ListView, ObservedList};
 pub use protected::{Dependency, Gate, Partition, Reviewed, SecuredHistory};
 #[cfg(feature = "archive")]
 pub use records::{ObservationRecord, Revision, UnitDefinition};
+#[cfg(feature = "archive")]
+pub use roles::{RoleManifest, RoleOccurrence, RolePin};
 #[cfg(feature = "archive")]
 pub use science::{
     ResultKind, ScientificContract, ScientificInput, ScientificRead,
@@ -100,3 +104,6 @@ mod tick_oracle;
 
 #[cfg(all(test, feature = "archive"))]
 mod scientific_contract;
+
+#[cfg(all(test, feature = "archive"))]
+mod role_projection;
