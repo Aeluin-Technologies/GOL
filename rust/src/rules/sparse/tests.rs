@@ -301,3 +301,266 @@ fn memory_reservations_cover_indexes_and_wide_substitutions() -> Test {
     }
     Err(Error::Fidelity.into())
 }
+
+#[test]
+fn maintained_prefix_repairs_rank_against_surviving_deep_rows() -> Test {
+    let program = SparseProgram::compile(&PATHS.replace("A|B|C", "A|B|C|D"))?;
+    let edge = |x, y| program.input("Edge", &[x, y], Support);
+    let initial = program.empty_revision();
+    let mut meter = super::Meter {
+        remaining: super::WORK,
+        bytes: super::LOGICAL_BYTES,
+        cancelled: &|| false,
+    };
+    let path = initial.apply(
+        &[(1, Some(edge("A", "B")?)), (2, Some(edge("B", "C")?))],
+        &mut meter,
+    )?;
+    let longer = path.apply(&[(3, Some(edge("C", "D")?))], &mut meter)?;
+    let shorter = longer.apply(&[(4, Some(edge("A", "C")?))], &mut meter)?;
+    let repaired = shorter.apply(&[(4, None)], &mut meter)?;
+    let reach = |y: &str| Tuple {
+        predicate: "Reach".into(),
+        values: vec!["A".into(), y.into()],
+        polarity: Support,
+    };
+    for (state, c, d) in [(&longer, 2, 3), (&shorter, 1, 2), (&repaired, 2, 3)]
+    {
+        assert_eq!(
+            state.model.rows.get(&reach("C")).map(|s| s.depth),
+            Some(c)
+        );
+        assert_eq!(
+            state.model.rows.get(&reach("D")).map(|s| s.depth),
+            Some(d)
+        );
+        let cold = program.solve(&state.facts, &|| false)?;
+        assert_eq!(state.model.rows, cold.rows);
+        assert_eq!(state.model.supports, cold.supports);
+    }
+    Ok(())
+}
+
+fn revision_meter() -> super::Meter<'static> {
+    super::Meter {
+        remaining: super::WORK,
+        bytes: super::LOGICAL_BYTES,
+        cancelled: &|| false,
+    }
+}
+
+#[test]
+fn maintained_prefix_preserves_occurrences_and_reseeds_alternatives() -> Test {
+    let source = "
+    domain Node = A|B;
+    input X(Node); input Y(Node);
+    output P(Node); output Q(Node);
+    rule first: P(?x) :- X(?x);
+    rule second: P(?x) :- Y(?x);
+    rule cycle: P(?x) :- Q(?x);
+    rule next: Q(?x) :- P(?x);";
+    let program = SparseProgram::compile(source)?;
+    let x = program.input("X", &["A"], Support)?;
+    let y = program.input("Y", &["A"], Support)?;
+    let mut meter = revision_meter();
+    let both = program.empty_revision().apply(
+        &[(1, Some(x)), (2, Some(y.clone())), (3, Some(y.clone()))],
+        &mut meter,
+    )?;
+    let only_y = both.apply(&[(1, None)], &mut meter)?;
+    let single = only_y.apply(&[(2, None)], &mut meter)?;
+    let replaced =
+        single.apply(&[(3, None), (4, Some(y.clone()))], &mut meter)?;
+    let empty = replaced.apply(&[(4, None)], &mut meter)?;
+    let root = Tuple {
+        predicate: "P".into(),
+        values: vec!["A".into()],
+        polarity: Support,
+    };
+    for (revision, witness) in [
+        (&both, "first"),
+        (&only_y, "second"),
+        (&single, "second"),
+        (&replaced, "second"),
+    ] {
+        assert_eq!(
+            revision
+                .model
+                .rows
+                .get(&root)
+                .and_then(|s| s.witness.as_ref())
+                .map(super::Origin::rule),
+            Some(witness)
+        );
+        let cold = program.solve(&revision.facts, &|| false)?;
+        assert_eq!(revision.model.rows, cold.rows);
+        assert_eq!(revision.model.supports, cold.supports);
+    }
+    assert!(only_y.generator_work > 0);
+    assert_eq!(single.generator_work, 0);
+    assert_eq!(replaced.generator_work, 0);
+    assert!(empty.model.rows.is_empty());
+    assert!(empty.model.supports.is_empty());
+    assert!(matches!(
+        empty.apply(&[(3, Some(y))], &mut meter),
+        Err(Error::Duplicate)
+    ));
+    assert!(matches!(
+        single.apply(&[(4, None)], &mut meter),
+        Err(Error::Input)
+    ));
+    Ok(())
+}
+
+#[test]
+fn maintained_prefix_every_three_node_graph_in_gray_order() -> Test {
+    let text = format!(
+        "{PATHS}
+        rule same: !Reach(?x,?x) :- !Edge(?x,?x), Edge(?x,A);
+        rule pair: Reach(?x,?y) :- Edge(?x,?y), Edge(?y,?x);
+        rule alt: Reach(?a,?b) :- Edge(?a,?b);
+        rule loop: Reach(?x,?y) :- Reach(?x,?y);"
+    );
+    let program = SparseProgram::compile(&text)?;
+    let eager = Program::compile(&text)?;
+    let mut edges = Vec::new();
+    for x in ["A", "B", "C"] {
+        for y in ["A", "B", "C"] {
+            edges.push(program.input("Edge", &[x, y], Support)?);
+        }
+    }
+    let negative = program.input("Edge", &["A", "A"], Refute)?;
+    let mut state = program
+        .empty_revision()
+        .apply(&[(0, Some(negative.clone()))], &mut revision_meter())?;
+    let mut enabled = std::collections::BTreeMap::new();
+    for turn in 1..=512u64 {
+        let gray = if turn == 512 { 0 } else { turn ^ (turn >> 1) };
+        let mut batch = Vec::new();
+        let mut expected = vec![negative.clone()];
+        for (i, row) in edges.iter().enumerate() {
+            if gray & (1 << i) != 0 {
+                expected.push(row.clone());
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    enabled.entry(i)
+                {
+                    slot.insert(turn);
+                    batch.push((turn, Some(row.clone())));
+                }
+            } else if let Some(id) = enabled.remove(&i) {
+                batch.push((id, None));
+            }
+        }
+        state = state.apply(&batch, &mut revision_meter())?;
+        expected.sort();
+        assert_eq!(state.facts, expected);
+        compare(&program, &eager, &expected)?;
+        let cold = program.solve(&expected, &|| false)?;
+        assert_eq!(state.model.rows, cold.rows);
+        assert_eq!(state.model.supports, cold.supports);
+    }
+    let final_state = state.apply(&[(0, None)], &mut revision_meter())?;
+    assert!(final_state.model.rows.is_empty());
+    Ok(())
+}
+
+#[test]
+fn maintained_prefix_atomic_cancellation_and_sibling_isolation() -> Test {
+    use std::cell::Cell;
+    let program = SparseProgram::compile(PATHS)?;
+    let a = program.input("Edge", &["A", "B"], Support)?;
+    let b = program.input("Edge", &["B", "C"], Support)?;
+    let mut meter = revision_meter();
+    let root = program.empty_revision();
+    let left = root.apply(&[(1, Some(a.clone()))], &mut meter)?;
+    let right = root.apply(&[(2, Some(b.clone()))], &mut meter)?;
+    let batch = [(1, None), (3, Some(b))];
+    assert!(matches!(right.apply(&batch, &mut meter), Err(Error::Input)));
+    let mut complete = revision_meter();
+    let expected = left.apply(&batch, &mut complete)?;
+    for stop in 1..=super::WORK - complete.remaining {
+        let calls = Cell::new(0);
+        let cancelled = || {
+            calls.set(calls.get() + 1);
+            calls.get() == stop
+        };
+        let mut interrupted = super::Meter {
+            cancelled: &cancelled,
+            ..revision_meter()
+        };
+        assert!(matches!(
+            left.apply(&batch, &mut interrupted),
+            Err(Error::Limit)
+        ));
+    }
+    let retry = left.apply(&batch, &mut meter)?;
+    assert_eq!(retry.model.rows, expected.model.rows);
+    assert_eq!(retry.model.supports, right.model.supports);
+    let insert = [(1, Some(a.clone()))];
+    program.audit_history(&[&insert, &batch], &|| false)?;
+    assert_eq!(
+        program.audit_history(&[&insert, &batch, &insert], &|| false),
+        Err(Error::Duplicate)
+    );
+    assert_eq!(
+        program.audit_history(&[&[(1, Some(a)), (1, None)]], &|| false),
+        Err(Error::Duplicate)
+    );
+    assert_eq!(
+        program.audit_history(&[&batch], &|| false),
+        Err(Error::Input)
+    );
+    assert_eq!(
+        program.audit_history(&[&insert], &|| true),
+        Err(Error::Limit)
+    );
+    let huge = vec![(0, None); super::ROWS];
+    assert_eq!(
+        program.audit_history(&[&huge, &insert], &|| false),
+        Err(Error::Limit)
+    );
+    let mut limited = super::Meter {
+        bytes: super::LOGICAL_BYTES - complete.bytes - 1,
+        ..revision_meter()
+    };
+    assert!(matches!(
+        left.apply(&batch, &mut limited),
+        Err(Error::Limit)
+    ));
+    Ok(())
+}
+
+#[test]
+fn maintained_prefix_dispatch_avoids_disconnected_joins() -> Test {
+    let source = format!(
+        "{PATHS}
+        input Other(Node); output Seen(Node);
+        rule isolated: Seen(?x) :- Other(?x);"
+    );
+    let program = SparseProgram::compile(&source)?;
+    let mut meter = revision_meter();
+    let mut batch = Vec::new();
+    for x in ["A", "B", "C"] {
+        for y in ["A", "B", "C"] {
+            let id = u64::try_from(batch.len())?;
+            batch.push((id, Some(program.input("Edge", &[x, y], Support)?)));
+        }
+    }
+    let initial = program.empty_revision().apply(&batch, &mut meter)?;
+    let edit = [(9, Some(program.input("Other", &["C"], Support)?))];
+    let updated = initial.apply(&edit, &mut meter)?;
+    let mut cold_meter = revision_meter();
+    let cold =
+        super::join::derive(&program.schema, &updated.facts, &mut cold_meter)?;
+    let cold_work = super::WORK - cold_meter.remaining;
+    assert_eq!(cold.rows, updated.model.rows);
+    assert_eq!(cold.supports, updated.model.supports);
+    assert!(updated.generator_work > 0 && updated.generator_work < cold_work);
+    let isolated = program.empty_revision().apply(&edit, &mut meter)?;
+    assert_eq!(updated.generator_work, isolated.generator_work);
+    eprintln!(
+        "Generator work units, disconnected insertion: warm {}, cold {cold_work}",
+        updated.generator_work
+    );
+    Ok(())
+}

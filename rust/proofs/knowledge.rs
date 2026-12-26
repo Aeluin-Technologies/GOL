@@ -8,6 +8,41 @@ mod kernel;
 
 fn main() {}
 
+/// Legacy admission is partitioned by exact kind. Neither a refreshed
+/// pin nor a warm decode can supply a missing P2 capability. This scalar
+/// check relies on the reader supplying the host's actual requirement.
+#[verus_verify]
+fn profile_admission(version: u32, kind: u32) {
+    use kernel::MinimumProfile;
+    let legacy = kernel::legacy_profile(version, kind, MinimumProfile::Legacy);
+    let ordinary = kernel::legacy_profile(version, kind, MinimumProfile::Definitions);
+    let revision = kernel::legacy_profile(version, kind, MinimumProfile::Revision);
+    let snapshot = kernel::legacy_profile(version, kind, MinimumProfile::Snapshot);
+    let knowledge = kernel::legacy_profile(version, kind, MinimumProfile::Knowledge);
+    let p2 = kernel::legacy_profile(version, kind, MinimumProfile::P2);
+    proof! {
+        assert(!p2);
+        assert(legacy == (ordinary || revision || snapshot || knowledge));
+        assert(ordinary ==> !revision && !snapshot && !knowledge);
+        assert(revision ==> !snapshot && !knowledge);
+        assert(snapshot ==> !knowledge);
+        assert(legacy ==> (version == 1 || version == 2) && kind <= 3);
+    }
+}
+
+/// Survivors have arrival zero. A new positive round may use them on
+/// either side of the pivot, never as its arrival. Encoding and index
+/// completeness are caller obligations.
+#[verus_verify]
+fn survivor_pivot(position: usize, pivot: usize, arrival: usize, round: usize) {
+    let survivor = kernel::delta_member(position, pivot, 0, round);
+    let fresh = kernel::delta_member(pivot, pivot, arrival, round);
+    proof! {
+        assert(round > 0 ==> (survivor == (position != pivot)));
+        assert(round > 0 && fresh ==> arrival > 0 && arrival == round);
+    }
+}
+
 #[verus_verify]
 fn interval_substitution(lo: i64, hi: i64, a: i64, b: i64, value: i64) {
     let fits = kernel::covers(lo, hi, a, b);

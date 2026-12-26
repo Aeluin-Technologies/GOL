@@ -16,7 +16,8 @@ use super::container::{
 };
 use super::definitions::{Decoders, DefinitionCache};
 use super::{
-    ArchiveError, ArchivePin, Direction, InvariantContractError, Symbol,
+    ArchiveError, ArchiveExpectation, Direction, InvariantContractError,
+    Symbol,
 };
 use crate::authorization::{
     Access, Decision, Denial, Descriptor, EffectError, EffectReceipt,
@@ -339,10 +340,18 @@ impl<R: RangeReader> ArchiveReader<R> {
     /// # Errors
     ///
     /// Fails on source I/O errors, an invalid archive or a mismatch with the
-    /// supplied pin. A source must support synchronous positional reads.
-    pub fn open(source: R, pin: ArchivePin) -> Result<Self, ArchiveError> {
-        let mut opening =
-            std::pin::pin!(Self::open_mode(source, pin, true, None));
+    /// supplied [ArchiveExpectation]. A source must support synchronous
+    /// positional reads.
+    pub fn open(
+        source: R,
+        expected: impl Into<ArchiveExpectation>,
+    ) -> Result<Self, ArchiveError> {
+        let mut opening = std::pin::pin!(Self::open_mode(
+            source,
+            expected.into(),
+            true,
+            None
+        ));
         // The synchronous mode uses only ready local reads, even when a
         // caller implements both methods on its range source.
         match opening
@@ -359,16 +368,17 @@ impl<R: RangeReader> ArchiveReader<R> {
     /// # Errors
     ///
     /// Fails on range I/O errors, malformed manifest or authority records,
-    /// or when their integrity checks disagree with the supplied pin.
+    /// or when their integrity checks disagree with the supplied pin,
+    /// or when the required profile cannot be satisfied.
     pub async fn open_async(
         source: R,
-        pin: ArchivePin,
+        expected: impl Into<ArchiveExpectation>,
     ) -> Result<Self, ArchiveError> {
-        Self::open_mode(source, pin, false, None).await
+        Self::open_mode(source, expected.into(), false, None).await
     }
 
     /// Reopens an archive with a namespace-local static definition cache.
-    /// The caller still supplies an independently trusted, current pin.
+    /// The caller still supplies a current [ArchiveExpectation] on each open.
     ///
     /// # Errors
     ///
@@ -376,24 +386,25 @@ impl<R: RangeReader> ArchiveReader<R> {
     /// A poisoned cache fails closed.
     pub async fn open_cached(
         source: R,
-        pin: ArchivePin,
+        expected: impl Into<ArchiveExpectation>,
         cache: &DefinitionCache,
     ) -> Result<Self, ArchiveError> {
-        Self::open_mode(source, pin, false, Some(cache)).await
+        Self::open_mode(source, expected.into(), false, Some(cache)).await
     }
 
     async fn open_mode(
         source: R,
-        pin: ArchivePin,
+        expected: ArchiveExpectation,
         synchronous: bool,
         cache: Option<&DefinitionCache>,
     ) -> Result<Self, ArchiveError> {
         let (mut index, content) =
-            Index::open(source, pin, synchronous).await?;
+            Index::open(source, expected, synchronous).await?;
         if !content.definitions() {
             return Err(ArchiveError::Version);
         }
-        index.decoders = cache.map(|cache| cache.select(pin)).transpose()?;
+        index.decoders =
+            cache.map(|cache| cache.select(expected)).transpose()?;
         let authority = index
             .record(AUTHORITY, Kind::Authority, |record| {
                 let bytes = payload(record)?;
@@ -801,13 +812,13 @@ pub(super) struct Index<R> {
 impl<R: RangeReader> Index<R> {
     pub(super) async fn open(
         source: R,
-        pin: ArchivePin,
+        expected: ArchiveExpectation,
         synchronous: bool,
     ) -> Result<(Self, Content), ArchiveError> {
         let range = RangeRequest {
             offset: 0,
             length: HEADER_LEN,
-            sha256: pin.0,
+            sha256: expected.pin.0,
         };
         let bytes = if synchronous {
             sync_fetch(&source, range)?
@@ -820,7 +831,8 @@ impl<R: RangeReader> Index<R> {
                 .try_into()
                 .map_err(|_| ArchiveError::Invalid)?,
             source.length()?,
-            pin,
+            expected.pin,
+            expected.minimum_profile,
         )?;
         let index = Index {
             root,

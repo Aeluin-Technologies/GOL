@@ -149,18 +149,7 @@ impl Replay<'_, '_, '_> {
         bindings: Variables,
         latest: usize,
     ) -> Result<(), Error> {
-        let target = Tuple {
-            predicate: self.head.predicate.clone(),
-            polarity: self.head.polarity,
-            values: self
-                .head
-                .arguments
-                .iter()
-                .map(|arg| {
-                    resolve(arg, &bindings).cloned().ok_or(Error::Fidelity)
-                })
-                .collect::<Result<_, _>>()?,
-        };
+        let target = reconstruct(self.head, &bindings)?;
         let key = Origin {
             rule: self.name.to_owned(),
             bindings,
@@ -192,4 +181,21 @@ fn resolve<'a>(expr: &'a Term, bindings: &'a Variables) -> Option<&'a String> {
         Term::Variable(name) => bindings.get(name),
         Term::Constant(value) => Some(value),
     }
+}
+
+/// Reconstruct both heads and indexed premises independently of generator
+/// instantiation. Membership checks compare complete signed tuples.
+pub(super) fn reconstruct(
+    literal: &Literal,
+    bindings: &Variables,
+) -> Result<Tuple, Error> {
+    let mut values = Vec::with_capacity(literal.arguments.len());
+    for term in &literal.arguments {
+        values.push(resolve(term, bindings).ok_or(Error::Fidelity)?.clone());
+    }
+    Ok(Tuple {
+        predicate: literal.predicate.clone(),
+        polarity: literal.polarity,
+        values,
+    })
 }

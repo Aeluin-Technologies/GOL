@@ -8,7 +8,7 @@ if grep -En '(^|[^[:alnum:]_])(assume|admit|external_body|axiom)([^[:alnum:]_]|$
     exit 1
 fi
 grep -Fxq '#[path = "../src/knowledge_kernel.rs"]' "$knowledge"
-for operation in delta_member follows covers precedes within compatible exponent product shift bounded_product coordinate; do
+for operation in legacy_profile delta_member follows covers precedes within compatible exponent product shift bounded_product coordinate; do
     if ! grep -Fq "pub(crate) fn $operation(" "$kernel" || ! grep -Fq "kernel::$operation(" "$knowledge"; then
         printf 'Missing production decision or Verus binding for %s\n' "$operation" >&2
         exit 1
@@ -31,7 +31,7 @@ for lemma in \
         exit 1
     fi
 done
-for check in pivot_admission interval_substitution refinement_chain step_or_missing interval_partition \
+for check in profile_admission survivor_pivot pivot_admission interval_substitution refinement_chain step_or_missing interval_partition \
     dimensional_admission coordinate_arithmetic topological_step grounding_digit; do
     if ! grep -q "^fn $check(" "$knowledge"; then
         printf 'Missing executable knowledge property for %s\n' "$check" >&2
@@ -63,4 +63,4 @@ trap 'rm -rf "$work"' EXIT
 grep -Eq 'verification results:: (3[4-9]|[4-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
 
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
-grep -Eq 'verification results:: (10[2-9]|1[1-9][0-9]|[2-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
+grep -Eq 'verification results:: (10[6-9]|1[1-9][0-9]|[2-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"

@@ -7,7 +7,7 @@ use crate::authorization::Flow;
 use crate::shapes::Schema;
 use crate::{Name, QualifiedName, knowledge_kernel};
 
-const MAX_EDGES: usize = 4096;
+pub(super) const MAX_EDGES: usize = 4096;
 const MAX_REQUIREMENTS: usize = 512;
 const MAX_EFFECTS: usize = 64;
 
@@ -97,7 +97,7 @@ fn materialize_edges(
     Ok(())
 }
 
-fn schedule(
+pub(super) fn schedule(
     actions: &BTreeMap<QualifiedName, Step>,
 ) -> Result<Vec<QualifiedName>, Error> {
     let mut outgoing = BTreeMap::<&QualifiedName, Vec<&QualifiedName>>::new();
@@ -127,7 +127,7 @@ fn schedule(
     Ok(order)
 }
 
-fn check_order(
+pub(super) fn check_order(
     actions: &BTreeMap<QualifiedName, Step>,
     order: &[QualifiedName],
 ) -> Result<(), Error> {
@@ -151,7 +151,7 @@ fn check_order(
     Ok(())
 }
 
-fn propagate(
+pub(super) fn propagate(
     catalog: &mut Catalog,
     order: &[QualifiedName],
     schema: Option<&Schema>,

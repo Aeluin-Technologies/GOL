@@ -3,7 +3,7 @@
 use golc_wire::{Block, DeclarationTag, Entry, ScalarTag};
 use sha2::{Digest, Sha256};
 
-use super::{ArchiveError, ArchivePin};
+use super::{ArchiveError, ArchivePin, MinimumProfile};
 use crate::{Primitive, SymbolKind};
 
 pub(super) const HEADER_LEN: usize = 64;
@@ -83,6 +83,7 @@ pub(super) fn header(
     bytes: &[u8; HEADER_LEN],
     length: u64,
     pin: ArchivePin,
+    required: MinimumProfile,
 ) -> Result<(Pointer, Content), ArchiveError> {
     if digest(bytes) != pin.0 {
         return Err(ArchiveError::Invalid);
@@ -115,7 +116,11 @@ pub(super) fn header(
         3 => Content::Knowledge,
         _ => return Err(ArchiveError::Version),
     };
-    if content.version() != version {
+    if !crate::knowledge_kernel::legacy_profile(
+        version,
+        content as u32,
+        required,
+    ) {
         return Err(ArchiveError::Version);
     }
     let mut sha256 = [0; 32];

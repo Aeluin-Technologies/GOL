@@ -8,6 +8,8 @@ mod definitions;
 #[path = "../../tests/support/instance_archives.rs"]
 mod instance_tests;
 pub mod instances;
+#[cfg(test)]
+mod minimum_profile;
 mod reader;
 #[cfg(feature = "remote")]
 pub mod remote;
@@ -15,10 +17,13 @@ pub mod remote;
 mod writer;
 
 pub use contract::{
-    ArchiveError, ArchivePin, Direction, InvariantContractError, Symbol,
+    ArchiveError, ArchiveExpectation, ArchivePin, Direction,
+    InvariantContractError, Symbol,
 };
 pub(crate) use contract::{decode, encode};
 pub use definitions::DefinitionCache;
 pub use reader::{ArchiveReader, LocalFile, RangeReader, RangeRequest};
 #[cfg(feature = "parser")]
 pub use writer::{CompiledArchive, compile_archive};
+
+pub use crate::knowledge_kernel::MinimumProfile;

@@ -3,6 +3,66 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+/// Capabilities required independently of the archive and its transport.
+///
+/// These profiles are not ordered by version. For example, a knowledge
+/// archive cannot substitute for an ordinary definitions archive.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MinimumProfile {
+    /// Original pin-only contract, restricted to legacy kinds of this reader.
+    Legacy,
+    /// Ordinary definitions (GOLC 1/0).
+    Definitions,
+    /// A single instance revision (GOLC 1/1).
+    Revision,
+    /// A consistent instance snapshot (GOLC 1/2).
+    Snapshot,
+    /// Legacy knowledge definitions (GOLC 2/3).
+    Knowledge,
+    /// Requires catalogue replay or a P2-bound instance. Always refused
+    /// until the corresponding reader and checks are available.
+    P2,
+}
+
+/// Match an authenticated header to the independent host requirement.
+/// Pin authentication and subsequent directory and authority checks remain
+/// obligations of the reader. No numeric ordering expresses compatibility.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == match required {
+        MinimumProfile::Legacy => (version == 1 && kind <= 2) || (version == 2 && kind == 3),
+        MinimumProfile::Definitions => version == 1 && kind == 0,
+        MinimumProfile::Revision => version == 1 && kind == 1,
+        MinimumProfile::Snapshot => version == 1 && kind == 2,
+        MinimumProfile::Knowledge => version == 2 && kind == 3,
+        MinimumProfile::P2 => false,
+    },
+))]
+pub(crate) fn legacy_profile(
+    version: u32,
+    kind: u32,
+    required: MinimumProfile,
+) -> bool {
+    let supported = match kind {
+        0..=2 => version == 1,
+        3 => version == 2,
+        _ => false,
+    };
+    supported &&
+        match required {
+            MinimumProfile::Legacy => true,
+            MinimumProfile::Definitions => kind == 0,
+            MinimumProfile::Revision => kind == 1,
+            MinimumProfile::Snapshot => kind == 2,
+            MinimumProfile::Knowledge => kind == 3,
+            MinimumProfile::P2 => false,
+        }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     result == (body && !known),

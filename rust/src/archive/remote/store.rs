@@ -15,6 +15,7 @@ use super::s3::S3;
 use super::{
     Generation, ReadMetrics, RemoteArchive, RemoteError, RemoteOptions,
 };
+use crate::archive::ArchiveExpectation;
 use crate::{Name, QualifiedName};
 
 /// A private, tenant-scoped RustFS/S3 namespace owned by the backend.
@@ -156,7 +157,7 @@ impl RemoteStore {
     /// pinned artifact cannot be read or verified, or the reader window
     /// elapses during opening.
     pub async fn open(&self) -> Result<RemoteArchive, RemoteError> {
-        self.open_selected(None).await
+        self.open_selected(None, None).await
     }
 
     /// Opens an exact active generation without renewing retired retention.
@@ -173,12 +174,29 @@ impl RemoteStore {
         &self,
         generation: Generation,
     ) -> Result<RemoteArchive, RemoteError> {
-        self.open_selected(Some(generation)).await
+        self.open_selected(Some(generation), None).await
+    }
+
+    /// Opens a generation against an independently approved pin and profile.
+    /// Use this for profile-bound reads and exports. The pin-only active
+    /// manifest used by [Self::open] supports legacy callers only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [RemoteError::Integrity] for a pin or profile mismatch,
+    /// in addition to the errors of [Self::open_generation].
+    pub async fn open_expected(
+        &self,
+        generation: Generation,
+        expected: ArchiveExpectation,
+    ) -> Result<RemoteArchive, RemoteError> {
+        self.open_selected(Some(generation), Some(expected)).await
     }
 
     async fn open_selected(
         &self,
         expected: Option<Generation>,
+        admission: Option<ArchiveExpectation>,
     ) -> Result<RemoteArchive, RemoteError> {
         let lifetime = Window::new(self.options.reader_window);
         let open = async {
@@ -192,7 +210,7 @@ impl RemoteStore {
             if expected.is_some_and(|expected| expected != generation) {
                 return Err(RemoteError::Conflict);
             }
-            RemoteArchive::open(self, artifact, lifetime).await
+            RemoteArchive::open(self, artifact, lifetime, admission).await
         };
         within(lifetime, open).await
     }
