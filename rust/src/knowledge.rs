@@ -9,6 +9,8 @@ mod foundation;
 mod history;
 mod measurement;
 #[cfg(feature = "archive")]
+mod metric;
+#[cfg(feature = "archive")]
 mod nominal;
 #[cfg(feature = "authorization")]
 mod protected;
@@ -26,6 +28,11 @@ pub use history::{
 };
 pub use measurement::{
     Catalog, Dimension, Magnitude, MeasurementError, Quantity, Rational, Unit,
+};
+#[cfg(feature = "archive")]
+pub use metric::{
+    MetricEvidence, MetricQuery, MetricRow, MetricSource, TickDirection,
+    TickExtent, TickPosition, TickQuantifier, TickWindow,
 };
 #[cfg(feature = "archive")]
 pub use nominal::{ListPosition, ListView, ObservedList};
@@ -68,3 +75,6 @@ mod nominal_read_view;
 
 #[cfg(all(test, feature = "archive"))]
 mod finite_domain;
+
+#[cfg(all(test, feature = "archive"))]
+mod tick_oracle;
