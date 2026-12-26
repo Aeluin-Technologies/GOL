@@ -19,6 +19,7 @@ for lemma in \
     sound_prefix exact_entailment complete surviving_facts invalidate retain \
     dirty_cover finish step_bound revised_under revised_closure pinned_keys \
     pop_one schedule_keys alternative_supports same_supports unique_rank \
+    support_lookup replay_reindex deletion_lift deletion_under \
     enumerate represent resolve_name typed_substitution faithful_premises \
     no_operational_cycle path_obligations sink_authority no_resurrection \
     historical_stability affine_coordinates; do
@@ -53,4 +54,4 @@ trap 'rm -rf "$work"' EXIT
 grep -Eq 'verification results:: (2[8-9]|[3-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
 
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
-grep -Eq 'verification results:: (7[7-9]|[89][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
+grep -Eq 'verification results:: (8[1-9]|9[0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
