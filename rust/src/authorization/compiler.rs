@@ -23,6 +23,8 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum IssueKind {
+    /// Publication would omit knowledge that has no authenticated encoding.
+    UnsupportedKnowledgeProfile,
     /// The route or projection refers to a missing or incompatible target.
     InvalidTarget,
     /// An explicitly required operation route has no host mapping.
@@ -202,6 +204,14 @@ fn compile_checked(
     project: &Project,
     environment: &SecurityEnvironment,
 ) -> Result<Contract, Vec<Issue>> {
+    #[cfg(feature = "archive")]
+    if !project.sparse_programs.is_empty() {
+        return Err(vec![Issue::new(
+            IssueKind::UnsupportedKnowledgeProfile,
+            None,
+            "Sparse rules require a separately authenticated publication format",
+        )]);
+    }
     let propagation = propagation::propagate(project, environment)
         .map_err(|issue| vec![issue])?;
     let mut issues = unresolved(project, environment);

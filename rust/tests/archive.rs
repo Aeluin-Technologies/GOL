@@ -849,3 +849,42 @@ async fn knowledge_directory_is_versioned_authenticated_and_live()
     ));
     Ok(())
 }
+
+#[test]
+fn sparse_templates_cannot_be_omitted_from_a_published_project()
+-> fixture::TestResult {
+    let source = r#"
+        rules Direct on Document {
+            domain Node = A|B;
+            input Source(Node);
+            output Target(Node);
+            rule seed: Target(?x) :- Source(?x);
+        }
+        sparse_rules Paths on Document {
+            domain Node = A|B;
+            input Edge(Node, Node);
+            output Reach(Node, Node);
+            rule seed: Reach(?x, ?y) :- Edge(?x, ?y);
+        }
+    "#;
+    let project = fixture::extended_project(0, false, "String", source)?;
+    let environment = fixture::environment(&project)?;
+    assert!(compile(&project, &environment).publishable().is_none());
+    assert!(compile_archive(&project, &environment).is_err());
+    #[cfg(feature = "export")]
+    assert!(
+        galadril_ontology::export::ProjectExporter::new(
+            &project,
+            &environment
+        )
+        .is_err()
+    );
+    let control = fixture::extended_project(
+        0,
+        false,
+        "String",
+        &source.replace("sparse_rules", "rules"),
+    )?;
+    compile_archive(&control, &environment)?;
+    Ok(())
+}

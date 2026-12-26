@@ -609,3 +609,58 @@ fn positive_program_is_checked_in_its_declaring_module()
     }
     Ok(())
 }
+
+#[cfg(feature = "archive")]
+#[test]
+fn sparse_rules_check_the_schema_before_instantiating_any_facts()
+-> Result<(), Box<dyn std::error::Error>> {
+    use galadril_ontology::ExternalTypeRegistry;
+    use galadril_ontology::semantic::{Environment, analyze_project};
+    use galadril_ontology::syntax::parse_source;
+
+    let source = r#"ontology network version "1.0.0" {
+        entity Graph {}
+        sparse_rules Paths on Graph {
+            domain Node = A|B|C|D|E|F|G|H|I|J|K|L|M|N|O|P;
+            input Edge(Node, Node);
+            output Reach(Node, Node);
+            rule seed: Reach(?x, ?y) :- Edge(?x, ?y);
+            rule step: Reach(?x, ?z) :- Reach(?x, ?y), Edge(?y, ?z);
+        }
+    }"#;
+    let registry = ExternalTypeRegistry::default();
+    let env = Environment::new(&registry);
+    let eager = source.replace("sparse_rules", "rules");
+    assert!(
+        analyze_project(&[parse_source("eager.gol", &eager)?], &env).is_err()
+    );
+    analyze_project(&[parse_source("sparse.gol", source)?], &env)?;
+    for text in [source, &eager] {
+        let small = text.replace("C|D|E|F|G|H|I|J|K|L|M|N|O|P", "C");
+        analyze_project(&[parse_source("valid.gol", &small)?], &env)?;
+        for invalid in [
+            small.replace("on Graph", "on Missing"),
+            small.replace("seed: Reach(?x", "seed: Reach(?free"),
+            small.replace("seed: Reach", "seed: Edge"),
+            small.replace("input Edge", "input Unused(Missing); input Edge"),
+            small.replace("Edge(?x, ?y);", "Edge(?x, ?y), Edge(?y, Unknown);"),
+            small.replace(
+                "output Reach(Node",
+                "domain Other = A; output Reach(Other",
+            ),
+            small
+                .lines()
+                .filter(|line| !line.contains("rule "))
+                .collect::<String>(),
+        ] {
+            assert!(
+                analyze_project(
+                    &[parse_source("invalid.gol", &invalid)?],
+                    &env
+                )
+                .is_err()
+            );
+        }
+    }
+    Ok(())
+}

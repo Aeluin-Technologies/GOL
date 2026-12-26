@@ -111,7 +111,7 @@ pub(super) fn check(
 ) -> CheckedResult<()> {
     use std::collections::BTreeSet;
     let mut names = BTreeSet::new();
-    let mut budget = 0;
+    let mut budget = 0usize;
     let mut types = None;
     let mut plan = None;
     for module in index.modules.values() {
@@ -125,6 +125,22 @@ pub(super) fn check(
                 );
             }
             match node.value.profile.value {
+                "sparse_rules" => {
+                    let body = node.value.body;
+                    budget = budget
+                        .checked_add(body.len())
+                        .filter(|n| *n <= 8 * 1024 * 1024)
+                        .ok_or_else(|| {
+                            item.error("Knowledge profile budget exceeded")
+                        })?;
+                    let program = crate::rules::SparseProgram::compile(body)
+                        .map_err(|_| {
+                        item.error("Invalid sparse rule program")
+                    })?;
+                    project
+                        .sparse_programs
+                        .insert((item.anchor, item.name), program);
+                },
                 "rules" => {
                     let bytes =
                         crate::rules::Program::compile(node.value.body)

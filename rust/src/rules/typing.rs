@@ -73,12 +73,31 @@ impl Schema {
         Ok(count)
     }
 
-    pub(super) fn plan(&self) -> Result<Plan, Error> {
+    pub(super) fn validate(
+        &self,
+    ) -> Result<BTreeMap<String, Variables>, Error> {
         if self.clauses.is_empty() ||
             !self.predicates.values().any(|sig| sig.input)
         {
             return Err(Error::Syntax);
         }
+        for signature in self.predicates.values() {
+            if signature
+                .domains
+                .iter()
+                .any(|name| !self.domains.contains_key(name))
+            {
+                return Err(Error::Unknown);
+            }
+        }
+        self.clauses
+            .iter()
+            .map(|(name, clause)| Ok((name.clone(), self.variables(clause)?)))
+            .collect()
+    }
+
+    pub(super) fn plan(&self) -> Result<Plan, Error> {
+        let checked = self.validate()?;
         let mut predicates = BTreeMap::new();
         let mut tuples = MAX_TUPLES / 2;
         for (name, sig) in &self.predicates {
@@ -88,11 +107,10 @@ impl Schema {
         }
         let mut clauses = BTreeMap::new();
         let mut rules = MAX_RULES;
-        for (name, clause) in &self.clauses {
-            let variables = self.variables(clause)?;
+        for (name, variables) in checked {
             let count = self.product(variables.values(), rules)?;
             rules = rules.checked_sub(count).ok_or(Error::Limit)?;
-            clauses.insert(name.clone(), (variables, count));
+            clauses.insert(name, (variables, count));
         }
         Ok(Plan {
             predicates,

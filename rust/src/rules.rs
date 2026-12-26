@@ -12,6 +12,8 @@ use crate::deduction::{Atom, Rule, RuleId, Scope, Snapshot};
 mod audit;
 mod expand;
 mod source;
+mod sparse;
+pub use sparse::SparseProgram;
 mod typing;
 mod wire;
 
@@ -121,19 +123,19 @@ struct Literal {
     arguments: Vec<Term>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 struct Clause {
     head: Literal,
     body: BTreeSet<Literal>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 struct Signature {
     input: bool,
     domains: Vec<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Eq, PartialEq)]
 struct Schema {
     domains: BTreeMap<String, BTreeSet<String>>,
     predicates: BTreeMap<String, Signature>,

@@ -40,6 +40,9 @@ pub struct Project {
     #[cfg(feature = "archive")]
     pub(crate) extensions: BTreeMap<(SymbolRef, Name), Vec<u8>>,
     #[cfg(feature = "archive")]
+    pub(crate) sparse_programs:
+        BTreeMap<(SymbolRef, Name), crate::rules::SparseProgram>,
+    #[cfg(feature = "archive")]
     pub(super) composition: Option<crate::composition::Plan>,
     #[cfg(feature = "archive")]
     pub(super) composition_anchor: Option<SymbolRef>,
