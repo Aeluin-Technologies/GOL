@@ -37,7 +37,9 @@ impl Request {
         self.snapshot
     }
 
-    /// Prior execution commitment to resolve and reauthorize on revision.
+    /// Prior execution commitment on revision, or the independently
+    /// authenticated custody-record digest on recovery. Resolve this
+    /// entire ancestry at both decisions. Fresh evaluation has no parent.
     pub fn previous(&self) -> Option<[u8; 32]> {
         self.previous
     }
@@ -120,7 +122,7 @@ pub struct Guard<'a> {
 #[derive(Clone, Copy)]
 enum Operation<'a> {
     Evaluate,
-    Recover(&'a [u8]),
+    Recover(&'a [u8], [u8; 32]),
     Revise(&'a Certified),
 }
 
@@ -128,18 +130,21 @@ impl Operation<'_> {
     fn previous(self) -> Option<[u8; 32]> {
         match self {
             Self::Revise(old) => Some(old.history),
-            Self::Recover(_) | Self::Evaluate => None,
+            Self::Recover(_, custody) => Some(custody),
+            Self::Evaluate => None,
         }
     }
 
     fn bind(self, digest: &mut Sha256) -> Result<(), Unavailable> {
         match self {
             Self::Evaluate => digest.update([0]),
-            Self::Recover(bytes) => {
-                if bytes.len() > MAX_BYTES {
+            Self::Recover(bytes, custody) => {
+                if bytes.len() > MAX_BYTES || custody == [0; 32] {
                     return Err(Unavailable);
                 }
-                digest.update([1]);
+                // Disjoint from the obsolete proof-only recovery tag (1).
+                digest.update([3]);
+                digest.update(custody);
                 digest.update(Sha256::digest(bytes));
             },
             Self::Revise(old) => {
@@ -228,7 +233,7 @@ impl Guard<'_> {
     ) -> Result<Certified, Unavailable> {
         let proposed = proposed.map_err(|_| Unavailable)?;
         let (bytes, model) = match operation {
-            Operation::Recover(bytes) => (bytes.to_vec(), proposed),
+            Operation::Recover(bytes, _) => (bytes.to_vec(), proposed),
             Operation::Evaluate | Operation::Revise(_) => {
                 let bytes =
                     encode(self.pin, &proposed).map_err(|_| Unavailable)?;
@@ -318,22 +323,26 @@ impl Guard<'_> {
         )
     }
 
-    /// Replay authorized evidence without invoking a generator. Include the
-    /// custody record's effective label in [`Guard::control`] and verify its
-    /// prior dependencies at both decisions.
+    /// Replay evidence without invoking a generator. Supply the digest
+    /// of an independently authenticated custody record covering the bytes,
+    /// scope, effective label and complete dependency history. Include its
+    /// label in [`Guard::control`] and reauthorize the record and all its
+    /// dependencies via [`Request::previous`] at both decisions.
     ///
     /// # Errors
     ///
-    /// Invalid proofs, stale decisions and denials poison the context.
+    /// A zero custody digest, invalid proof, stale decision or denial
+    /// poisons the context.
     pub fn recover(
         &self,
         context: &mut Computation,
         bytes: &[u8],
+        custody: [u8; 32],
         authorize: impl FnMut(Stage, &Request) -> Option<[u8; 32]>,
     ) -> Result<Certified, Unavailable> {
         self.run(
             context,
-            Operation::Recover(bytes),
+            Operation::Recover(bytes, custody),
             || verify(self.pin, self.snapshot, bytes),
             authorize,
         )
@@ -392,11 +401,12 @@ impl Guard<'_> {
         &self,
         context: &mut Computation,
         bytes: &[u8],
+        custody: [u8; 32],
         authorize: impl FnMut(Stage, Request) -> F,
     ) -> Result<Certified, Unavailable> {
         self.run_async(
             context,
-            Operation::Recover(bytes),
+            Operation::Recover(bytes, custody),
             || verify(self.pin, self.snapshot, bytes),
             authorize,
         )

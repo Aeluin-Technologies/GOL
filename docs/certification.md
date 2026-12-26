@@ -120,8 +120,8 @@ A missing positive witness alone never implies a refutation.
   resulting restrictions and permit the declared purpose and destination.
 - The authorization port must authenticate the principal and match
   `Request::scope`, `pin` and `snapshot` to an independently authorized
-  snapshot. Resolve and recheck all ancestors of `Request::previous` on
-  an incremental edit. Validate the real route, environment and operation
+  snapshot. For both recovery and incremental edits, resolve and recheck
+  the record identified by `Request::previous` and every ancestor. Validate the real route, environment and operation
   captured by the host. Return `Some(request.commitment())` only after
   independent approval. Return `None` if any dependency cannot be checked.
 - The port runs before engine access and after validation, including for
@@ -139,11 +139,22 @@ A missing positive witness alone never implies a refutation.
   program, pin, scope, bytes and destination to a signed custody record.
   Retain links to prior records. A digest cannot replace this journal.
   Never persist an access grant in place of its obligations.
-- On recovery, authenticate that record before reading its data. Include
-  the stored flow and any cache or lookup dependencies in `control`.
-  Reauthorize the retained ancestry in the callback at both stages.
-  A recovered proof traces logical premises only. The host must account
-  for prior executions and custody independently of the GOLE bytes.
+- On recovery, authenticate that record before reading its data. Supply
+  its nonzero digest as the `custody` argument, immediately after the proof
+  bytes. Include the stored flow and any cache or lookup dependencies in
+  `control`. Both decisions receive `Request::previous() == Some(custody)`.
+  Reauthorize the authenticated record and all retained ancestry there.
+  Reject records lacking this ancestry. Hashing only the GOLE bytes
+  loses dependencies and cannot identify the record.
+- Recovery binds operation tag 3, the custody digest, and SHA-256 of
+  the exact GOLE bytes into the execution commitment alongside the
+  snapshot and labels. Tag 1 from pre-release proof-only recovery is
+  retired. Records from that version require fresh independent validation
+  of their original custody before reuse. An incremental revision binds
+  tag 2 and its parent's execution commitment. Distinct authenticated
+  histories therefore remain distinct across recovery and later edits,
+  even when canonical logical certificates and output labels coincide.
+  The host remains responsible for authenticating these inputs.
 - After an edit, revoke stale publication handles and publish the new
   revision atomically. A withdrawal of permission requires denial and
   cache invalidation. It never authorizes deleting a premise and
