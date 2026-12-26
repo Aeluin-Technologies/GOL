@@ -1277,6 +1277,7 @@ struct Variables {
 // The map is queried by the inverse auditor. The ordered vector is its
 // projection onto the sorted variable keys. Neither stores a source rank.
 struct Origin {
+    clause: int,
     lookup: spec_fn(int) -> Option<int>,
     values: Seq<int>,
 }
@@ -1431,6 +1432,7 @@ proof fn dictionary_inverse(d:Dictionary, id:int)
         d.index[atom_of(d,d.rows[id])].atom == id,
 {
     let t = d.rows[id];
+    assert(d.index[id].atom == id);
     assert(d.index[id].tuple == t);
     assert(exists |i:int| 0 <= i < d.index.len() && #[trigger] d.index[i].tuple == t);
     let p = atom_of(d,t);
@@ -1480,6 +1482,7 @@ proof fn match_resolution(
 }
 
 struct Clause {
+    name: int,
     head: Literal,
     body: Seq<Literal>,
 }
@@ -1490,6 +1493,7 @@ spec fn checked_source(v:Variables, c:Clause) -> bool {
 }
 
 spec fn instance_check(d:Dictionary, o:Origin, c:Clause, r:Rule) -> bool {
+    &&& o.clause == c.name
     &&& matches_row(d,o,c.head,r.head)
     &&& forall |i:int| #![trigger c.body[i]] 0 <= i < c.body.len() ==> (
         exists |id:int| #[trigger] r.body.contains(id)
@@ -1688,7 +1692,7 @@ proof fn audited_grounding(
         origins.len() == rules.len(), 0 <= n < cardinal(v.width),
         forall |i:int| 0 <= i < rules.len() ==> (
             #[trigger] rules[i].id == offset + i && instance_check(d,origins[i],c,rules[i])),
-    ensures rules[n].id == offset + n,
+    ensures rules[n].id == offset + n, origins[n].clause == c.name,
         d.rows[rules[n].head] == resolve(v,n,c.head),
         rules[n].head == atom_of(d,resolve(v,n,c.head)),
         forall |id:int| #[trigger] rules[n].body.contains(id) == (exists |i:int|
@@ -1700,5 +1704,46 @@ proof fn audited_grounding(
     assert(rules[n].id == offset + n);
     audited_instance(v,d,origins[n],n,c,rules[n]);
     faithful_premises(v,d,origins[n],n,c,rules[n],known);
+}
+
+// Exhibit a real pair of occurrences, independent of any assumptions on an
+// input clause. This fails if a future contract imposes argument uniqueness.
+proof fn repeated_witness()
+{
+    let v = Variables {
+        names: seq![7int],
+        domains: seq![9int],
+        width: seq![2int],
+        size: |_:int| 2int,
+    };
+    let o = Origin {
+        clause: 1,
+        lookup: |key:int| if key == 7 { Some(1int) } else { None },
+        values: seq![1int],
+    };
+    let t = Term::Variable(7);
+    let literal = Literal {
+        predicate: 1,
+        positive: false,
+        terms: seq![t,t],
+        signature: seq![9int,9int],
+    };
+    let literals = seq![literal];
+    assert(v.width.drop_last().len() == 0);
+    assert(positive(v.width.drop_last()));
+    assert(positive(v.width));
+    assert(binding_check(v,o));
+    assert forall |i:int| 0 <= i < literal.terms.len() implies (
+        exists |p:int| 0 <= p < v.names.len()
+            && #[trigger] v.names[p] == 7 && v.domains[p] == literal.signature[i]
+    ) by {
+        assert(literal.signature[i] == 9);
+        assert(v.names[0] == 7 && v.domains[0] == literal.signature[i]);
+    }
+    assert(inspected(v,literal));
+    let n = number(v.width,o.values);
+    repeated_occurrence(v,o,literals,n,7,0,0,0,1);
+    assert(value(v,n,literal.terms[0]) == 1);
+    assert(value(v,n,literal.terms[1]) == 1);
 }
 } // verus!
