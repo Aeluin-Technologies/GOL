@@ -615,3 +615,87 @@ fn maintained_prefix_public_audit_limits_cumulative_copies() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn equality_audit_checks_raw_history_before_rewrite_and_after_replay() -> Test
+{
+    use crate::Classification;
+    use crate::authorization::{Clearance, Computation, Flow};
+    use crate::connection::{Connection, Stage};
+    use crate::knowledge::{Dependency, Gate, Partition};
+    use crate::rules::{EqualityEdit, EqualityPlan};
+    let program = SparseProgram::compile(
+        "domain N=A|B|C; input P(N); output Q(N); rule r: Q(A) :- P(B);",
+    )?;
+    let fact = program.input("P", &["A"], Support)?;
+    let edge = |id| EqualityEdit::Edge {
+        id,
+        left: "A",
+        right: "B",
+        polarity: Support,
+    };
+    let plan = EqualityPlan {
+        program: program.digest()?,
+        domain: "N",
+        positions: &[("P", 0), ("Q", 0)],
+        batches: &[
+            &[EqualityEdit::Fact {
+                id: 1,
+                tuple: &fact,
+            }],
+            &[edge(2), edge(3)],
+            &[EqualityEdit::Withdraw(2)],
+            &[EqualityEdit::Edge {
+                id: 4,
+                left: "A",
+                right: "B",
+                polarity: Refute,
+            }],
+            &[EqualityEdit::Withdraw(3)],
+        ],
+    };
+    let partition = Partition::new([1; 32], [2; 32])?;
+    let flow = Flow::new(Classification::Confidential);
+    let control = Dependency::new(partition, [3; 32], flow.clone())?;
+    let source = Dependency::new(partition, [4; 32], flow.clone())?;
+    let gate = Gate {
+        control: &control,
+        sink: &flow,
+        route: &Connection {
+            purpose: "audit".parse()?,
+            destination: "lab".parse()?,
+        },
+    };
+    for denied in [Some(Stage::Read), Some(Stage::Release), None] {
+        let mut context = Computation::from_inputs(
+            Clearance::new(Classification::Restricted),
+            Flow::new(Classification::Public),
+        )?;
+        let mut calls = Vec::new();
+        let visited = std::cell::Cell::new(false);
+        let result = program.audit_equality(
+            &mut context,
+            &gate,
+            &source,
+            &plan,
+            |stage, obligations| {
+                assert_eq!(obligations, &[[3; 32], [4; 32]].into());
+                calls.push(stage);
+                (Some(stage) != denied).then_some(partition)
+            },
+            &|| {
+                visited.set(true);
+                false
+            },
+        );
+        assert_eq!(visited.get(), denied != Some(Stage::Read));
+        if denied.is_some() {
+            assert!(result.is_err());
+            assert!(context.current_label().is_err());
+        } else {
+            assert_eq!(calls, [Stage::Read, Stage::Release]);
+            assert_eq!(result?.label(), &flow);
+        }
+    }
+    Ok(())
+}

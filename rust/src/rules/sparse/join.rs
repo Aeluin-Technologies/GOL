@@ -15,6 +15,26 @@ pub(super) fn derive(
     facts: &[Tuple],
     meter: &mut Meter<'_>,
 ) -> Result<Candidate, Error> {
+    derive_ordered(
+        &schema
+            .clauses
+            .iter()
+            .map(|(name, rule)| (name.as_str(), &rule.head, rule.body.iter())),
+        facts,
+        meter,
+    )
+}
+
+/// Equality can make two originally distinct premises coincide. Preserve
+/// their source pivot order and multiplicity through instantiation.
+pub(super) fn derive_ordered<'a, Body>(
+    rules: &(impl Iterator<Item = (&'a str, &'a Literal, Body)> + Clone),
+    facts: &[Tuple],
+    meter: &mut Meter<'_>,
+) -> Result<Candidate, Error>
+where
+    Body: ExactSizeIterator<Item = &'a Literal> + Clone,
+{
     let mut result = Candidate::default();
     let mut index = Index::default();
     for fact in facts {
@@ -38,18 +58,17 @@ pub(super) fn derive(
     let mut round = 0usize;
     while !result.rows.is_empty() {
         let mut next = Vec::new();
-        for (name, clause) in &schema.clauses {
-            for pivot in 0..clause.body.len() {
+        for (name, head, body) in rules.clone() {
+            for pivot in 0..body.len() {
                 meter.charge()?;
-                let mut order: Vec<_> =
-                    clause.body.iter().enumerate().collect();
+                let mut order: Vec<_> = body.clone().enumerate().collect();
                 order.sort_by_key(|(i, _)| *i != pivot);
                 let mut search = Search {
                     index: &index,
                     round,
                     pivot,
                     name,
-                    head: &clause.head,
+                    head,
                     next: &mut next,
                     result: &mut result,
                     meter,
