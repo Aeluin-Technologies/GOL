@@ -30,3 +30,12 @@ tests run separately with `cargo test --locked --workspace --all-features -- --i
 - [BSD 3-Clause license](LICENSE)
 
 The [proof-oriented design](docs/proof-model.md) records the proposed gates and [research review](docs/research.md).
+
+
+## Native knowledge profiles
+
+Start with the [source example, runtime and migration](docs/knowledge-archive.md).
+The [standard library](docs/knowledge-standard.md), [type contracts](docs/shapes.md),
+[positive rules](docs/rules.md), [certificates](docs/certification.md) and
+[action composition](docs/composition.md) share the same Rust authority.
+Review the [formal assumptions](docs/knowledge-proofs.md) before integrating a host.

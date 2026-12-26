@@ -1,11 +1,11 @@
 # Knowledge profiles and admission criteria
 
-Design revision 1, based on the [scientific review](research.md) and
-[proof model](proof-model.md). P1 is an experiment on a separate branch
-from v0.2.0. Integration requires a qualified P0, replay against that exact
-revision, independent review and both CI suites. No new GOLC v1 tags,
-automatic effect privileges or service dependencies are introduced here.
-The stages below distinguish proposed profiles from implemented subsets.
+Revision 2 builds on the [scientific review](research.md) and
+[proof model](proof-model.md). See the [executable profiles and GOLC v2
+migration](knowledge-archive.md) for the implemented fragment and
+[Verus boundary](knowledge-proofs.md) for the exact refinement obligations.
+Deployment requires a qualified P0, replay against that exact revision,
+independent review and host qualification.
 
 ## Identity and observation
 
@@ -116,7 +116,7 @@ arguments must be distinguished from machine verification of collections.
 2. Certify the finite fragment. Differentially compare recursive edits with
    recomputation. Check false seeds, unsupported cycles, omitted consequences,
    changed rules and foreign cuts. Establish IFC before generator invocation.
-3. Prototype a separate versioned archive section only after stable replay.
+3. Verify the separate versioned archive profile with stable replay.
    Bind the dictionary, rule order, body offsets, model pin and resource
    ceilings in the authenticated root. Reject duplicate IDs, unknown
    sections required for interpretation and dangling edges. Keep signatures,
