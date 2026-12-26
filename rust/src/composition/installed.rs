@@ -8,6 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sha2::{Digest, Sha256};
+
 use super::{Catalog, Error, Plan, Step, analysis};
 use crate::QualifiedName;
 use crate::shapes::Schema;
@@ -129,6 +131,7 @@ fn members(
 /// Static v1 action checks alone do not include installed control edges.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstalledPlan {
+    contributors: Vec<[u8; 32]>,
     contract: Plan,
     binding: Binding,
     edges: BTreeSet<graph::Edge>,
@@ -138,7 +141,9 @@ pub struct InstalledPlan {
 
 impl InstalledPlan {
     /// Links checked contracts and expands all bound data and control routes.
-    /// The caller attests completeness independently of any proposed graph.
+    /// Each input plan is a distinct contributor pinned by its canonical
+    /// v1 digest. The caller authenticates these contracts and attests
+    /// completeness independently of any proposed graph.
     ///
     /// # Errors
     ///
@@ -154,8 +159,11 @@ impl InstalledPlan {
         union.finish(order, schema)
     }
 
-    /// Rebuilds the union from independent current inputs, including reasons,
-    /// all sites, propagated requirements and the least-ready ordering.
+    /// Rebuilds the graph and flow requirements with the linker's expansion
+    /// and propagation logic using independently authenticated current inputs.
+    /// Contributor order may change, but a merged contract cannot replace
+    /// the originals. A separate least-ready scan checks the claimed schedule
+    /// against the rebuilt graph before propagation. No authority is cached.
     ///
     /// # Errors
     ///
@@ -168,6 +176,9 @@ impl InstalledPlan {
         routes: &[Route],
     ) -> Result<(), Error> {
         let union = Union::expand(plans, schema, routes)?;
+        if self.contributors != union.contributors {
+            return Err(Error::Binding);
+        }
         replay(&union.catalog.actions, &self.order)?;
         let expected = union.finish(self.order.clone(), schema)?;
         if self != &expected {
@@ -188,6 +199,7 @@ impl InstalledPlan {
 }
 
 struct Union {
+    contributors: Vec<[u8; 32]>,
     contract: Plan,
     binding: Binding,
     edges: BTreeSet<graph::Edge>,
@@ -201,6 +213,14 @@ impl Union {
         routes: &[Route],
     ) -> Result<Self, Error> {
         let contract = Plan::link(plans, schema)?;
+        // Linking bounds the input and rejects duplicate action ownership.
+        // Pin original contracts because linking coalesces shared
+        // declarations.
+        let mut contributors = Vec::with_capacity(plans.len());
+        for plan in plans {
+            contributors.push(Sha256::digest(plan.canonical_bytes()?).into());
+        }
+        contributors.sort_unstable();
         let binding = Binding::resolve(&contract, routes)?;
         let edges = graph::expand(&contract, &binding)?;
         let mut catalog = contract.catalog.clone();
@@ -222,6 +242,7 @@ impl Union {
             }
         }
         Ok(Self {
+            contributors,
             contract,
             binding,
             edges,
@@ -236,6 +257,7 @@ impl Union {
     ) -> Result<InstalledPlan, Error> {
         analysis::propagate(&mut self.catalog, &order, schema)?;
         Ok(InstalledPlan {
+            contributors: self.contributors,
             contract: self.contract,
             binding: self.binding,
             edges: self.edges,

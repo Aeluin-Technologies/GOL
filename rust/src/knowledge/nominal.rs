@@ -6,7 +6,48 @@ use std::num::NonZeroU32;
 
 use crate::authorization::Flow;
 use crate::shapes::{Error, Requirements, Schema};
-use crate::{Declaration, Ontology, SymbolRef, TransferConstraint, TypeRef};
+use crate::{
+    Declaration, Ontology, QualifiedName, SymbolRef, TransferConstraint,
+    TypeRef,
+};
+
+const MAX_POLICY_NAMES: usize = 512;
+const MAX_NAME_BYTES: usize = 128;
+
+struct MetadataBudget(usize);
+
+impl MetadataBudget {
+    fn new() -> Self {
+        Self(MAX_POLICY_NAMES)
+    }
+
+    fn charge(
+        &mut self,
+        names: &BTreeSet<QualifiedName>,
+    ) -> Result<(), Error> {
+        self.0 = self.0.checked_sub(names.len()).ok_or(Error::Limit)?;
+        if names
+            .iter()
+            .any(|name| name.as_str().len() > MAX_NAME_BYTES)
+        {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+
+    fn flow(&mut self, flow: &Flow) -> Result<(), Error> {
+        self.charge(&flow.compartments)?;
+        for names in flow.destinations.iter().chain(&flow.purposes) {
+            self.charge(names)?;
+        }
+        Ok(())
+    }
+
+    fn requirements(&mut self, floor: &Requirements) -> Result<(), Error> {
+        self.charge(&floor.obligations)?;
+        self.flow(&floor.flow)
+    }
+}
 
 /// Access required by a new list use site.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,7 +88,9 @@ impl<'a> ListView<'a> {
     ///
     /// Rejects stale pins, unsupported wrappers, ambiguous names, cycles,
     /// unresolved local flows, more than 128 aliases per endpoint and
-    /// variance violations. No alias expansion generates new types.
+    /// variance violations. Both endpoints together may contribute up to
+    /// 512 policy names of at most 128 bytes each before joins, counting
+    /// repeated occurrences. No alias expansion generates new types.
     pub fn check(
         schema: &'a Schema,
         module: &'a Ontology,
@@ -60,6 +103,7 @@ impl<'a> ListView<'a> {
         }
         let mut requirements = Requirements::default();
         let mut aliases = BTreeSet::new();
+        let mut budget = MetadataBudget::new();
         let mut resolve = |ty| {
             let mut path = BTreeSet::new();
             let list = resolve_list(
@@ -68,6 +112,7 @@ impl<'a> ListView<'a> {
                 ty,
                 &mut path,
                 &mut requirements,
+                &mut budget,
             )?;
             aliases.extend(path);
             Ok::<_, Error>(list)
@@ -143,7 +188,9 @@ impl<'a> ListView<'a> {
         aliases: &BTreeSet<SymbolRef>,
         history: &Requirements,
     ) -> bool {
-        self.aliases().all(|symbol| aliases.contains(symbol)) &&
+        aliases.len() <= MAX_POLICY_NAMES &&
+            MetadataBudget::new().requirements(history).is_ok() &&
+            self.aliases().all(|symbol| aliases.contains(symbol)) &&
             self.requirements
                 .obligations
                 .is_subset(&history.obligations) &&
@@ -157,6 +204,7 @@ fn resolve_list<'a>(
     ty: &'a TypeRef,
     path: &mut BTreeSet<&'a SymbolRef>,
     requirements: &mut Requirements,
+    budget: &mut MetadataBudget,
 ) -> Result<List<'a>, Error> {
     let mut current = ty;
     let mut maximum = None;
@@ -173,7 +221,7 @@ fn resolve_list<'a>(
                 let name = symbol.key().name().as_str();
                 match module.resolve_local(symbol) {
                     Some(Declaration::TypeAlias(alias))
-                        if schema.requirements(name).is_err() =>
+                        if !schema.contains_type_name(name) =>
                     {
                         if !path.insert(symbol) {
                             return Err(Error::Uninhabited);
@@ -186,14 +234,15 @@ fn resolve_list<'a>(
                             .as_ref()
                             .and_then(|security| security.flow.as_ref())
                         {
-                            let flow = alias_flow(module, contract)?;
+                            let flow = alias_flow(module, contract, budget)?;
                             requirements.flow = requirements.flow.join(&flow);
                         }
                         current = &alias.target;
                     },
                     None if schema.assignable_pinned(symbol, symbol) => {
-                        *requirements =
-                            requirements.join(schema.requirements(name)?);
+                        let floor = schema.requirements(name)?;
+                        budget.requirements(floor)?;
+                        *requirements = requirements.join(floor);
                         return Ok(List {
                             element: symbol,
                             maximum: maximum.ok_or(Error::Incompatible)?,
@@ -210,6 +259,7 @@ fn resolve_list<'a>(
 fn alias_flow(
     module: &Ontology,
     contract: &crate::FlowContract,
+    budget: &mut MetadataBudget,
 ) -> Result<Flow, Error> {
     let Some(Declaration::IfcLabel(label)) =
         module.resolve_local(&contract.label)
@@ -219,15 +269,20 @@ fn alias_flow(
     if label.integrity.is_some() {
         return Err(Error::Incompatible);
     }
-    let mut flow = Flow::new(label.classification);
-    flow.compartments.clone_from(&label.compartments);
+    budget.charge(&label.compartments)?;
     let (destinations, purposes) = match &contract.transfer {
         TransferConstraint::Denied => (BTreeSet::new(), BTreeSet::new()),
         TransferConstraint::Restricted {
             destinations,
             purposes,
-        } => (destinations.clone(), purposes.clone()),
+        } => {
+            budget.charge(destinations)?;
+            budget.charge(purposes)?;
+            (destinations.clone(), purposes.clone())
+        },
     };
+    let mut flow = Flow::new(label.classification);
+    flow.compartments.clone_from(&label.compartments);
     flow.destinations = Some(destinations);
     flow.purposes = Some(purposes);
     Ok(flow)
@@ -274,7 +329,9 @@ impl ListView<'_> {
     /// and bytes together, and checks all permissions before this operation.
     /// No new wire format is implied. Observe the complete floor before even
     /// inspecting length. Cap each batch at 4,096 elements and 65,536 bytes
-    /// in addition to the per-element validator budgets.
+    /// in addition to the per-element validator budgets. Limit carried
+    /// aliases to 512. The prior requirements, current flow and resulting
+    /// requirements each admit 512 policy names of up to 128 bytes.
     ///
     /// # Errors
     ///
@@ -292,7 +349,16 @@ impl ListView<'_> {
             if !self.retains(aliases, history) {
                 return Err(Unavailable);
             }
+            MetadataBudget::new()
+                .flow(context.current_label().map_err(|_| Unavailable)?)
+                .map_err(|_| Unavailable)?;
             context.observe(&history.flow).map_err(|_| Unavailable)?;
+            let flow = context.current_label().map_err(|_| Unavailable)?;
+            let mut budget = MetadataBudget::new();
+            budget
+                .charge(&history.obligations)
+                .map_err(|_| Unavailable)?;
+            budget.flow(flow).map_err(|_| Unavailable)?;
             if values.len() > 4096 ||
                 u32::try_from(values.len()).map_err(|_| Unavailable)? >
                     self.source.maximum.get()
@@ -309,10 +375,10 @@ impl ListView<'_> {
                         .map_err(|_| Unavailable)?;
                 }
             }
-            let mut requirements = history.clone();
-            requirements
-                .flow
-                .clone_from(context.current_label().map_err(|_| Unavailable)?);
+            let requirements = Requirements {
+                flow: flow.clone(),
+                obligations: history.obligations.clone(),
+            };
             Ok(ObservedList {
                 view: self,
                 aliases,

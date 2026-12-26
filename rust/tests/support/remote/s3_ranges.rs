@@ -52,10 +52,7 @@ fn batches_only_adjacent_bounded_ranges() {
     );
 }
 
-async fn assert_range_request(
-    socket: &mut TcpStream,
-    range: &str,
-) -> io::Result<()> {
+async fn request_headers(socket: &mut TcpStream) -> io::Result<String> {
     let mut request = Vec::new();
     loop {
         let mut chunk = [0; 256];
@@ -69,7 +66,14 @@ async fn assert_range_request(
             break;
         }
     }
-    let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+    Ok(String::from_utf8_lossy(&request).to_ascii_lowercase())
+}
+
+async fn assert_range_request(
+    socket: &mut TcpStream,
+    range: &str,
+) -> io::Result<()> {
+    let request = request_headers(socket).await?;
     if !request.lines().any(|line| line == range) ||
         !request.lines().any(|line| line == "if-match: \"fixture\"")
     {
@@ -269,4 +273,138 @@ async fn http_incomplete_or_non_range_responses_are_rejected()
         RemoteError::Timeout
     );
     Ok(())
+}
+
+/// Serve the selected generation only. No fallback key or full-object
+/// download is available if a client tries to bypass a refused range.
+async fn serve_publication(
+    listener: tokio::net::TcpListener,
+    generation: Generation,
+    manifest: &[u8],
+    bytes: &[u8],
+) -> Result<(), TestError> {
+    let path = format!("/fixture/fixture/artifacts/{generation}.golc");
+    loop {
+        let (mut socket, _) = listener.accept().await?;
+        let request = request_headers(&mut socket).await?;
+        let key = request
+            .strip_prefix("get ")
+            .and_then(|line| line.split_once(['?', ' ']))
+            .map(|(key, _)| key)
+            .ok_or("expected GET")?;
+        let (status, payload) = if key == "/fixture/fixture/manifest.json" {
+            ("200 OK".to_owned(), manifest)
+        } else {
+            if key != path ||
+                !request.lines().any(|line| line == "if-match: \"fixture\"")
+            {
+                return Err("unexpected object or ETag".into());
+            }
+            let (start, end) = request
+                .lines()
+                .find_map(|line| line.strip_prefix("range: bytes="))
+                .and_then(|range| range.split_once('-'))
+                .ok_or("missing range")?;
+            let payload = bytes
+                .get(start.parse::<usize>()?..=end.parse::<usize>()?)
+                .ok_or("out-of-bounds range")?;
+            (
+                format!(
+                    "206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}",
+                    bytes.len()
+                ),
+                payload,
+            )
+        };
+        let headers = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nETag: \"fixture\"\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        socket.write_all(headers.as_bytes()).await?;
+        socket.write_all(payload).await?;
+        socket.shutdown().await?;
+    }
+}
+
+#[tokio::test]
+#[ignore = "opens an ephemeral loopback socket for manifest and range reads"]
+async fn open_expected_rejects_warm_profile_downgrade() -> Result<(), TestError>
+{
+    use crate::archive::container::Content;
+    use crate::archive::{ArchiveExpectation, ArchivePin, MinimumProfile};
+
+    let (bytes, pin) =
+        crate::archive::minimum_profile::fixture(Content::Knowledge)?;
+    let generation = Generation::new();
+    let options = RemoteOptions::default();
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "version": 2, "reader_ms": options.reader_window.as_millis(),
+        "publisher_ms": options.publication_window.as_millis(),
+        "revision": Generation::new(), "fence": Generation::new(), "pending": {},
+        "active": {
+            "id": generation, "pin": pin.0, "bytes": bytes.len(),
+            "etag": "\"fixture\"", "provenance": null
+        }
+    }))?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let store = RemoteStore {
+        storage: S3::new(
+            fixture_client(&endpoint),
+            "fixture",
+            "fixture/".into(),
+            options.timeout,
+        ),
+        tenant: "fixture".into(),
+        cache: Arc::new(Cache::new(options.ram_bytes, None)),
+        counters: Arc::default(),
+        range_flights: Arc::default(),
+        definitions: None,
+        options,
+    }
+    .with_definition_cache();
+    let exercise = async {
+        let exact = ArchiveExpectation {
+            pin,
+            minimum_profile: MinimumProfile::Knowledge,
+        };
+        let reader = store.open_expected(generation, exact).await?;
+        assert_eq!(reader.generation(), generation);
+        assert_eq!(reader.archive_sha256(), pin.0);
+        let cold = store.metrics();
+        assert!(cold.requests > 0);
+        let p2 = ArchiveExpectation {
+            minimum_profile: MinimumProfile::P2,
+            ..exact
+        };
+        assert!(matches!(
+            store.open_expected(generation, p2).await,
+            Err(RemoteError::Integrity)
+        ));
+        let refused = store.metrics();
+        assert_eq!(refused.manifest_requests, cold.manifest_requests + 1);
+        assert_eq!(refused.ram_hits, cold.ram_hits + 1);
+        assert_eq!(refused.requests, cold.requests);
+        let other = ArchiveExpectation {
+            pin: ArchivePin([0; 32]),
+            ..exact
+        };
+        assert!(matches!(
+            store.open_expected(generation, other).await,
+            Err(RemoteError::Integrity)
+        ));
+        assert!(matches!(
+            store.open_expected(Generation::new(), exact).await,
+            Err(RemoteError::Conflict)
+        ));
+        assert_eq!(store.metrics().ram_hits, refused.ram_hits);
+        let renewed = store.open_expected(generation, exact).await?;
+        assert_eq!(renewed.versions(), reader.versions());
+        assert_eq!(store.metrics().requests, cold.requests);
+        Ok(())
+    };
+    tokio::select! {
+        result = serve_publication(listener, generation, &manifest, &bytes) => result,
+        result = exercise => result,
+    }
 }

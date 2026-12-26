@@ -59,6 +59,9 @@ fn select(
 #[ignore = "runs pinned RustFS and SpiceDB for authorized JSON contracts"]
 async fn docker_export_from_rustfs_preserves_all_security_layers()
 -> fixture::base::TestResult {
+    use galadril_ontology::archive::remote::RemoteError;
+    use galadril_ontology::archive::{ArchiveExpectation, MinimumProfile};
+
     let storage = rustfs::start().await?;
     let (_spice_container, spice) = start_spice().await?;
     let project = project(12, false)?;
@@ -113,6 +116,29 @@ async fn docker_export_from_rustfs_preserves_all_security_layers()
         .await?;
     let cold = store.metrics();
     assert!(cold.bytes < archive.bytes().len() as u64);
+    let export_expected = async |minimum_profile| {
+        let expected = ArchiveExpectation {
+            pin: archive.pin(),
+            minimum_profile,
+        };
+        let approved = store.open_expected(generation, expected).await?;
+        Ok::<_, RemoteError>(
+            approved
+                .export_schema(&request, &reader_context, &spice)
+                .await,
+        )
+    };
+    assert!(matches!(
+        export_expected(MinimumProfile::P2).await,
+        Err(RemoteError::Integrity)
+    ));
+    assert_eq!(store.metrics().ram_hits, cold.ram_hits + 1);
+    assert_eq!(
+        export_expected(MinimumProfile::Definitions)
+            .await??
+            .schema(),
+        public.schema()
+    );
     let public_text = public.schema().to_string();
     for hidden in [
         "body",

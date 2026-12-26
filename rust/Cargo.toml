@@ -104,3 +104,8 @@ test = true
 name = "sparse_scaling"
 required-features = ["archive"]
 test = true
+
+[[example]]
+name = "sparse_updates"
+required-features = ["archive"]
+test = true

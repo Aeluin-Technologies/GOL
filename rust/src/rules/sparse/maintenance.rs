@@ -24,6 +24,10 @@ pub(super) struct Revision<'a> {
     pub(super) model: Candidate,
     #[cfg(test)]
     pub(super) generator_work: usize,
+    #[cfg(test)]
+    pub(super) rank_work: usize,
+    #[cfg(test)]
+    pub(super) replay_work: usize,
 }
 
 impl SparseProgram {
@@ -79,6 +83,10 @@ impl SparseProgram {
             model: Candidate::default(),
             #[cfg(test)]
             generator_work: 0,
+            #[cfg(test)]
+            rank_work: 0,
+            #[cfg(test)]
+            replay_work: 0,
         }
     }
 }
@@ -94,6 +102,7 @@ impl Revision<'_> {
         meter.charge()?;
         let number = self.number.checked_add(1).ok_or(Error::Limit)?;
         let history = self.update(batch, number, meter)?;
+        self.verify_transition(batch, number, &history, meter)?;
         let mut base = BTreeSet::new();
         for event in history.values() {
             meter.charge()?;
@@ -121,6 +130,8 @@ impl Revision<'_> {
         let generator_work =
             before.checked_sub(meter.remaining).ok_or(Error::Limit)?;
 
+        #[cfg(test)]
+        let rank_start = meter.remaining;
         let graph = Postings::build(&self.program.schema, &model, meter)?;
         graph.verify(&self.program.schema, &model, meter)?;
         let ranked = graph.rank(&facts, meter)?;
@@ -128,6 +139,8 @@ impl Revision<'_> {
             return Err(Error::Fidelity);
         }
         model.rows = ranked;
+        #[cfg(test)]
+        let replay_start = meter.remaining;
         verify_cut(number, &history, &facts, meter)?;
         checker::verify(&self.program.schema, &facts, &model, meter)?;
         meter.charge()?;
@@ -139,6 +152,14 @@ impl Revision<'_> {
             model,
             #[cfg(test)]
             generator_work,
+            #[cfg(test)]
+            rank_work: rank_start
+                .checked_sub(replay_start)
+                .ok_or(Error::Limit)?,
+            #[cfg(test)]
+            replay_work: replay_start
+                .checked_sub(meter.remaining)
+                .ok_or(Error::Limit)?,
         })
     }
 
@@ -194,6 +215,66 @@ impl Revision<'_> {
             }
         }
         Ok(history)
+    }
+
+    /// Replay the admitted edit against immutable predecessor intervals.
+    /// Each old key must survive with the exact requested end, each new key
+    /// must match its source, and cardinality excludes unrelated additions.
+    /// This comparison precedes thresholding to signed tuple membership.
+    fn verify_transition(
+        &self,
+        batch: &[(u64, Option<Tuple>)],
+        number: usize,
+        proposed: &BTreeMap<u64, Occurrence>,
+        meter: &mut Meter<'_>,
+    ) -> Result<(), Error> {
+        if self.number.checked_add(1) != Some(number) {
+            return Err(Error::Fidelity);
+        }
+        meter.reserve(0, batch.len(), 128)?;
+        let mut edits = BTreeMap::new();
+        for (id, event) in batch {
+            meter.charge()?;
+            if edits.insert(*id, event.as_ref()).is_some() {
+                return Err(Error::Fidelity);
+            }
+        }
+        for (id, old) in &self.history {
+            meter.charge()?;
+            let next = proposed.get(id).ok_or(Error::Fidelity)?;
+            let end = match edits.remove(id) {
+                None => old.removed,
+                Some(None) if old.removed.is_none() => Some(number),
+                Some(_) => return Err(Error::Fidelity),
+            };
+            if next.tuple != old.tuple ||
+                next.inserted != old.inserted ||
+                next.removed != end
+            {
+                return Err(Error::Fidelity);
+            }
+        }
+
+        if self.history.len().checked_add(edits.len()) != Some(proposed.len())
+        {
+            return Err(Error::Fidelity);
+        }
+        for (id, start) in edits {
+            meter.charge()?;
+            let tuple = start.ok_or(Error::Fidelity)?;
+            let next = proposed.get(&id).ok_or(Error::Fidelity)?;
+            if &next.tuple != tuple ||
+                next.inserted != number ||
+                next.removed.is_some()
+            {
+                return Err(Error::Fidelity);
+            }
+            self.program.check_input(
+                tuple.predicate(),
+                tuple.values.iter().map(String::as_str),
+            )?;
+        }
+        Ok(())
     }
 
     fn partition(
@@ -322,6 +403,58 @@ fn maintained_prefix_rejects_lost_history_and_forged_interval()
     left.history.get_mut(&2).ok_or(Error::Fidelity)?.removed = Some(1);
     assert_eq!(
         verify_cut(2, &left.history, &left.facts, &mut meter),
+        Err(Error::Fidelity)
+    );
+    Ok(())
+}
+
+#[test]
+fn maintained_prefix_detects_a_missing_equal_occurrence() -> Result<(), Error>
+{
+    let program = SparseProgram::compile(
+        "domain N = A; input X(N); output P(N); rule seed: P(?x) :- X(?x);",
+    )?;
+    let x = program.input("X", &["A"], super::Polarity::Support)?;
+    let mut meter = Meter {
+        remaining: WORK,
+        bytes: LOGICAL_BYTES,
+        cancelled: &|| false,
+    };
+    let root = program.empty_revision();
+    let batch = [(1, Some(x.clone())), (2, Some(x))];
+    let mut both = root.apply(&batch, &mut meter)?;
+    let removed = [(1, None)];
+    let mut withdrawn = both.apply(&removed, &mut meter)?;
+    // The wrong withdrawal leaves the same tuple and cardinality active.
+    withdrawn
+        .history
+        .get_mut(&1)
+        .ok_or(Error::Fidelity)?
+        .removed = None;
+    withdrawn
+        .history
+        .get_mut(&2)
+        .ok_or(Error::Fidelity)?
+        .removed = Some(2);
+    verify_cut(2, &withdrawn.history, &withdrawn.facts, &mut meter)?;
+    assert_eq!(
+        both.verify_transition(&removed, 2, &withdrawn.history, &mut meter),
+        Err(Error::Fidelity)
+    );
+    assert_eq!(
+        both.verify_transition(&[], 2, &withdrawn.history, &mut meter),
+        Err(Error::Fidelity)
+    );
+
+    let event = both.history.remove(&2).ok_or(Error::Fidelity)?;
+    verify_cut(1, &both.history, &both.facts, &mut meter)?;
+    assert_eq!(
+        root.verify_transition(&batch, 1, &both.history, &mut meter),
+        Err(Error::Fidelity)
+    );
+    both.history.insert(3, event);
+    assert_eq!(
+        root.verify_transition(&batch, 1, &both.history, &mut meter),
         Err(Error::Fidelity)
     );
     Ok(())

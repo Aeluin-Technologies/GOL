@@ -433,6 +433,9 @@ fn maintained_prefix_every_three_node_graph_in_gray_order() -> Test {
     let mut state = program
         .empty_revision()
         .apply(&[(0, Some(negative.clone()))], &mut revision_meter())?;
+    // Give each private transition a fresh meter to exercise the entire
+    // graph space. The public audit below uses a single cumulative meter.
+    let mut history = vec![vec![(0, Some(negative.clone()))]];
     let mut enabled = std::collections::BTreeMap::new();
     for turn in 1..=512u64 {
         let gray = if turn == 512 { 0 } else { turn ^ (turn >> 1) };
@@ -452,6 +455,7 @@ fn maintained_prefix_every_three_node_graph_in_gray_order() -> Test {
             }
         }
         state = state.apply(&batch, &mut revision_meter())?;
+        history.push(batch);
         expected.sort();
         assert_eq!(state.facts, expected);
         compare(&program, &eager, &expected)?;
@@ -461,6 +465,8 @@ fn maintained_prefix_every_three_node_graph_in_gray_order() -> Test {
     }
     let final_state = state.apply(&[(0, None)], &mut revision_meter())?;
     assert!(final_state.model.rows.is_empty());
+    let public = history.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    assert_eq!(program.audit_history(&public, &|| false), Err(Error::Limit));
     Ok(())
 }
 
@@ -548,6 +554,8 @@ fn maintained_prefix_dispatch_avoids_disconnected_joins() -> Test {
     }
     let initial = program.empty_revision().apply(&batch, &mut meter)?;
     let edit = [(9, Some(program.input("Other", &["C"], Support)?))];
+    let before_work = meter.remaining;
+    let before_bytes = meter.bytes;
     let updated = initial.apply(&edit, &mut meter)?;
     let mut cold_meter = revision_meter();
     let cold =
@@ -556,11 +564,42 @@ fn maintained_prefix_dispatch_avoids_disconnected_joins() -> Test {
     assert_eq!(cold.rows, updated.model.rows);
     assert_eq!(cold.supports, updated.model.supports);
     assert!(updated.generator_work > 0 && updated.generator_work < cold_work);
+    let total = before_work - meter.remaining;
+    let bytes = before_bytes - meter.bytes;
+    assert!(updated.rank_work > 0 && updated.replay_work > 0);
+    assert!(
+        total >
+            updated.generator_work + updated.rank_work + updated.replay_work
+    );
+    eprintln!(
+        "Retained insertion: total {total}, rank and postings {}, replay {}, logical bytes {bytes}",
+        updated.rank_work, updated.replay_work
+    );
     let isolated = program.empty_revision().apply(&edit, &mut meter)?;
     assert_eq!(updated.generator_work, isolated.generator_work);
     eprintln!(
         "Generator work units, disconnected insertion: warm {}, cold {cold_work}",
         updated.generator_work
+    );
+    Ok(())
+}
+
+#[test]
+fn maintained_prefix_public_audit_limits_cumulative_copies() -> Test {
+    let program = SparseProgram::compile(PATHS)?;
+    let edge = program.input("Edge", &["A", "B"], Support)?;
+    let batch = (0..8192)
+        .map(|id| (id, Some(edge.clone())))
+        .collect::<Vec<_>>();
+    // Four histories fit. The fifth copy alone takes cumulative occurrence
+    // charges past 128 MiB despite the one distinct base tuple.
+    let prefix: &[&[(u64, Option<Tuple>)]] = &[&batch, &[], &[], &[]];
+    program.audit_history(prefix, &|| false)?;
+    let mut exhausted = prefix.to_vec();
+    exhausted.push(&[]);
+    assert_eq!(
+        program.audit_history(&exhausted, &|| false),
+        Err(Error::Limit)
     );
     Ok(())
 }

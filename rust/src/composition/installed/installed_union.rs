@@ -344,3 +344,31 @@ fn bound_alias_fanout_before_collapsing_parallel_edges() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn replay_pins_each_contributor_even_when_the_union_is_identical() -> TestResult
+{
+    let capture = Plan::compile(CAPTURE, None)?;
+    let review = Plan::compile(REVIEW, None)?;
+    let plans = [&capture, &review];
+    let contract = Plan::link(&plans, None)?;
+    let routes = base()?;
+    let installed = InstalledPlan::link(&plans, None, &routes)?;
+    installed.verify(&[&review, &capture], None, &routes)?;
+    assert_eq!(
+        installed.verify(&[&contract], None, &routes),
+        Err(Error::Binding)
+    );
+
+    let altered = Plan::compile(
+        &format!(r#"{CAPTURE} plugin review version "2.0.0";"#),
+        None,
+    )?;
+    let regrouped = [&altered, &review];
+    assert_eq!(Plan::link(&regrouped, None)?, contract);
+    assert_eq!(
+        installed.verify(&regrouped, None, &routes),
+        Err(Error::Binding)
+    );
+    Ok(())
+}
