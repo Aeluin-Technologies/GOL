@@ -200,7 +200,26 @@ pub fn compile_archive(
             &encode(&dependencies)?,
         )?;
     }
-    let (bytes, pin) = writer.finish(Content::Definitions)?;
+    let content = if project.extensions.is_empty() {
+        Content::Definitions
+    } else {
+        for ((anchor, name), payload) in &project.extensions {
+            let route = crate::authorization::Route::new(
+                anchor.clone(),
+                crate::authorization::Operation::Read,
+            );
+            if contract.descriptor(&route).is_none() {
+                return Err(ArchiveError::Encoding);
+            }
+            writer.add(
+                Kind::Definition,
+                format!("k/{}/{name}", target_key(&route.target)),
+                payload,
+            )?;
+        }
+        Content::Knowledge
+    };
+    let (bytes, pin) = writer.finish(content)?;
     Ok(CompiledArchive {
         bytes,
         pin,

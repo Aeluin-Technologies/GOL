@@ -37,6 +37,14 @@ impl<'a> Environment<'a> {
 /// A successfully checked project, independent of source order and positions.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Project {
+    #[cfg(feature = "archive")]
+    pub(crate) extensions: BTreeMap<(SymbolRef, Name), Vec<u8>>,
+    #[cfg(feature = "archive")]
+    pub(super) composition: Option<crate::composition::Plan>,
+    #[cfg(feature = "archive")]
+    pub(super) composition_anchor: Option<SymbolRef>,
+    #[cfg(feature = "archive")]
+    pub(super) shapes: Option<crate::shapes::Schema>,
     pub(super) modules: BTreeMap<OntologyId, Ontology>,
     pub(super) symbols: BTreeMap<SymbolRef, SymbolId>,
     pub(super) expressions: BTreeMap<QualifiedName, Checked>,
@@ -49,6 +57,28 @@ pub struct Project {
 }
 
 impl Project {
+    /// Globally checked action graph for this publication. Hosts linking
+    /// separate publications must also check their union before activation.
+    #[cfg(feature = "archive")]
+    #[must_use]
+    pub fn composition(&self) -> Option<&crate::composition::Plan> {
+        self.composition.as_ref()
+    }
+
+    /// Nominal universe against which the action graph was checked.
+    #[cfg(feature = "archive")]
+    #[must_use]
+    pub fn shapes(&self) -> Option<&crate::shapes::Schema> {
+        self.shapes.as_ref()
+    }
+
+    /// Security owner of the verified plan, including its exact version.
+    #[cfg(feature = "archive")]
+    #[must_use]
+    pub fn composition_anchor(&self) -> Option<&SymbolRef> {
+        self.composition_anchor.as_ref()
+    }
+
     /// Returns the canonical modules including their version-pinned imports.
     #[must_use]
     pub fn modules(&self) -> &BTreeMap<OntologyId, Ontology> {

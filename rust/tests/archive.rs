@@ -602,3 +602,105 @@ fn migration_preserves_golc_and_its_independent_pin() -> fixture::TestResult {
     ArchiveReader::open(archive.bytes(), pin)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn knowledge_directory_is_versioned_authenticated_and_live()
+-> fixture::TestResult {
+    const SOURCE: &str = r#"
+    rules Paths on Document {
+        domain Node = A | B | C;
+        input Edge(Node, Node);
+        output Reach(Node, Node);
+        rule seed: Reach(?x, ?y) :- Edge(?x, ?y);
+        rule step: Reach(?x, ?z) :- Reach(?x, ?y), Edge(?y, ?z);
+    }
+    types Shapes on Document {
+        module company.documents version "1.0.0";
+        refine Percent = i64[0..100] @label(Internal) @requires(sensor.read);
+        record Sample { value: Percent; }
+    }
+    composition Links on Document {
+        plugin capture version "1.0.0";
+        port sensor.raw: Percent version "1.0.0" label Internal requires sensor.read;
+        action capture.acquire uses camera at lab for quality label Internal requires camera.use;
+        write capture.acquire to sensor.raw as Percent version "1.0.0";
+    }
+    "#;
+    let project = fixture::extended_project(0, false, "String", SOURCE)?;
+    let environment = fixture::environment(&project)?;
+    let compilation = compile(&project, &environment);
+    let security = compilation.publishable().ok_or("security contract")?;
+    let runtime = fixture::runtime(security);
+    let archive = compile_archive(&project, &environment)?;
+    assert_eq!(
+        archive.bytes().get(4..8),
+        Some(2u32.to_le_bytes().as_slice())
+    );
+    let other = fixture::extended_project(
+        0,
+        true,
+        "String",
+        &SOURCE.replace(" = ", "   =    "),
+    )?;
+    assert_eq!(archive.pin(), compile_archive(&other, &environment)?.pin());
+    let reader = ArchiveReader::open(archive.bytes(), archive.pin())?;
+    let mut access =
+        fixture::access(&project, "Document", None, "d1", Operation::Read)?;
+    let name = "Paths".parse()?;
+    let rules = reader
+        .program(&access, &name, &runtime, &All)
+        .await
+        .ok_or("rules")?;
+    assert_eq!(rules.rules().len(), 36);
+    assert!(
+        reader
+            .program(&access, &name, &runtime, &Refuse)
+            .await
+            .is_none()
+    );
+    assert_eq!(
+        reader
+            .shapes(&access, &"Shapes".parse()?, &runtime, &All)
+            .await
+            .as_ref(),
+        project.shapes()
+    );
+    assert_eq!(
+        reader
+            .composition(&access, &"Links".parse()?, &runtime, &All)
+            .await
+            .as_ref(),
+        project.composition()
+    );
+    access.route.operation = Operation::Transfer;
+    assert!(
+        reader
+            .program(&access, &name, &runtime, &All)
+            .await
+            .is_none()
+    );
+    access.route.operation = Operation::Read;
+    let mut tampered = archive.bytes().to_vec();
+    let at = tampered
+        .windows(5)
+        .position(|w| w == b"GOLD\x01")
+        .ok_or("rule block")?;
+    *tampered.get_mut(at).ok_or("block byte")? ^= 1;
+    let corrupt = ArchiveReader::open(tampered.as_slice(), archive.pin())?;
+    assert!(
+        corrupt
+            .program(&access, &name, &runtime, &All)
+            .await
+            .is_none()
+    );
+    let mut v1 = archive.bytes().to_vec();
+    v1.get_mut(4..8)
+        .ok_or("version")?
+        .copy_from_slice(&1u32.to_le_bytes());
+    let pin = ArchivePin(Sha256::digest(v1.get(..64).ok_or("header")?).into());
+    assert!(matches!(
+        ArchiveReader::open(v1.as_slice(), pin),
+        Err(ArchiveError::Version)
+    ));
+    Ok(())
+}

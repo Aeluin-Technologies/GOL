@@ -191,7 +191,7 @@ fn canonical_origin_and_tuple_order_survive_reordering() -> Test {
         *byte ^= 1;
         assert!(original.verify_bytes(&damaged).is_err());
     }
-    let mut extra = wire.clone();
+    let mut extra = wire;
     extra.push(0);
     assert!(Program::from_bytes(&extra).is_err());
     let last = extra.last_mut().ok_or(Error::Fidelity)?;

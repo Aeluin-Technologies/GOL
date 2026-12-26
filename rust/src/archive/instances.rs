@@ -230,7 +230,7 @@ impl<R: RangeReader> InstanceReader<R> {
             return Err(ArchiveError::Invalid);
         }
         let (index, content) = Index::open(source, pin, false).await?;
-        if content == Content::Definitions {
+        if content.definitions() {
             return Err(ArchiveError::Version);
         }
         let manifest = index
