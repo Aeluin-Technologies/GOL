@@ -9,7 +9,9 @@ use super::{
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-fn fixture(content: Content) -> Result<(Vec<u8>, ArchivePin), ArchiveError> {
+pub(super) fn fixture(
+    content: Content,
+) -> Result<(Vec<u8>, ArchivePin), ArchiveError> {
     let revision = serde_json::json!({
         "version": {"name": "demo.reader", "version": "1.0.0"},
         "sha256": ([0_u8; 32])
