@@ -616,13 +616,13 @@ async fn knowledge_directory_is_versioned_authenticated_and_live()
     }
     types Shapes on Document {
         module company.documents version "1.0.0";
-        refine Percent = i64[0..100] @label(Internal) @requires(sensor.read);
+        refine Percent = i64[0..100] @label(Public) @requires(sensor.read);
         record Sample { value: Percent; }
     }
     composition Links on Document {
         plugin capture version "1.0.0";
-        port sensor.raw: Percent version "1.0.0" label Internal requires sensor.read;
-        action capture.acquire uses camera at lab for quality label Internal requires camera.use;
+        port sensor.raw: Percent version "1.0.0" label Public requires sensor.read;
+        action capture.acquire uses camera at lab for quality label Public requires camera.use;
         write capture.acquire to sensor.raw as Percent version "1.0.0";
     }
     "#;
@@ -631,6 +631,16 @@ async fn knowledge_directory_is_versioned_authenticated_and_live()
     let compilation = compile(&project, &environment);
     let security = compilation.publishable().ok_or("security contract")?;
     let runtime = fixture::runtime(security);
+    let protected = fixture::extended_project(
+        0,
+        false,
+        "String",
+        &SOURCE.replace("Public", "Restricted"),
+    )?;
+    assert!(matches!(
+        compile_archive(&protected, &environment),
+        Err(ArchiveError::Encoding)
+    ));
     let archive = compile_archive(&project, &environment)?;
     assert_eq!(
         archive.bytes().get(4..8),
