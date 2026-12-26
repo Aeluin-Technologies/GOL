@@ -4,6 +4,7 @@ mod analysis;
 mod contracts;
 mod diagnostic;
 mod expression;
+mod extensions;
 mod index;
 mod ir;
 mod types;

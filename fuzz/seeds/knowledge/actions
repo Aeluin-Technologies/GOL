@@ -1,0 +1,4 @@
+plugin capture version "1.0.0";
+port sensor.raw: i64 version "1.0.0" label Internal requires sensor.read;
+action capture.acquire uses camera at lab for quality label Internal requires camera.use;
+write capture.acquire to sensor.raw as i64 version "1.0.0";

@@ -44,9 +44,22 @@ pub fn project_with_document_title(
     reverse: bool,
     title: &str,
 ) -> Result<Project, TestError> {
+    extended_project(size, reverse, title, "")
+}
+
+pub fn extended_project(
+    size: usize,
+    reverse: bool,
+    title: &str,
+    extension: &str,
+) -> Result<Project, TestError> {
     use std::fmt::Write;
 
     let documents = include_str!("../fixtures/archive_documents.gol")
+        .replace(
+            "    entity Document {",
+            &format!("{extension}\n    entity Document {{"),
+        )
         .replace("field title: String", &format!("field title: {title}"));
     let mut input = vec![
         (

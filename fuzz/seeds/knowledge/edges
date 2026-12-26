@@ -1,0 +1,5 @@
+domain Node = A | B | C;
+input Edge(Node, Node);
+output Reach(Node, Node);
+rule seed: Reach(?x, ?y) :- Edge(?x, ?y);
+rule step: Reach(?x, ?z) :- Reach(?x, ?y), Edge(?y, ?z);

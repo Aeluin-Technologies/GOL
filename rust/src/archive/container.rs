@@ -7,7 +7,8 @@ use super::{ArchiveError, ArchivePin};
 use crate::{Primitive, SymbolKind};
 
 pub(super) const HEADER_LEN: usize = 64;
-pub(super) const VERSION: u32 = 1;
+const ORIGINAL: u32 = 1;
+const KNOWLEDGE: u32 = 2;
 pub(super) const PAGE_SIZE: usize = 32;
 pub(super) const MAX_BLOCK: usize = 8 * 1024 * 1024;
 pub(super) const MAX_LEVEL: u8 = 7;
@@ -61,6 +62,21 @@ pub(super) enum Content {
     Definitions = 0,
     Revision = 1,
     Snapshot = 2,
+    Knowledge = 3,
+}
+
+impl Content {
+    pub(super) fn version(self) -> u32 {
+        if self == Self::Knowledge {
+            KNOWLEDGE
+        } else {
+            ORIGINAL
+        }
+    }
+
+    pub(super) fn definitions(self) -> bool {
+        matches!(self, Self::Definitions | Self::Knowledge)
+    }
 }
 
 pub(super) fn header(
@@ -80,7 +96,8 @@ pub(super) fn header(
         fields.read_exact(&mut buf)?;
         Ok(u32::from_le_bytes(buf))
     };
-    if &magic != b"GOLC" || read(&mut fields)? != VERSION {
+    let version = read(&mut fields)?;
+    if &magic != b"GOLC" || !matches!(version, ORIGINAL | KNOWLEDGE) {
         return Err(ArchiveError::Version);
     }
     let mut size = [0; 8];
@@ -95,8 +112,12 @@ pub(super) fn header(
         0 => Content::Definitions,
         1 => Content::Revision,
         2 => Content::Snapshot,
+        3 => Content::Knowledge,
         _ => return Err(ArchiveError::Version),
     };
+    if content.version() != version {
+        return Err(ArchiveError::Version);
+    }
     let mut sha256 = [0; 32];
     fields.read_exact(&mut sha256)?;
     let pointer = Pointer {

@@ -78,6 +78,8 @@ jobs:
           cargo run --locked --release --no-default-features --features archive --example evidence_scaling > scaling.csv
 
           cargo test --locked --release --test archive measure_verified_definitions -- --nocapture > definitions.txt
+      - name: Measure native knowledge costs
+        run: cargo run --locked --release --no-default-features --features archive --example knowledge_scaling > knowledge-scaling.csv
 
       - name: Upload evidence measurements
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -87,6 +89,7 @@ jobs:
             runner.txt
             scaling.csv
             definitions.txt
+            knowledge-scaling.csv
           if-no-files-found: error
 
       - name: Check shared scalar codec from Python and JVM
@@ -272,7 +275,7 @@ jobs:
         if: matrix.task == 'mutations'
         run: |
           cargo install --locked cargo-mutants --version 27.1.0
-          cargo mutants --file rust/src/authorization/kernel.rs --in-place \
+          cargo mutants --file rust/src/authorization/kernel.rs --file rust/src/knowledge_kernel.rs --in-place \
             --timeout 120 -- --lib --test ifc
 
       - name: Upload mutation report
@@ -294,7 +297,7 @@ jobs:
         if: matrix.task == 'fuzz'
         run: |
           mkdir -p fuzz/corpus/parser
-          cp rust/tests/fixtures/*.gol fuzz/corpus/parser/
+          cp rust/tests/fixtures/*.gol std/*.gol fuzz/corpus/parser/
 
       - name: Fuzz parser
         if: matrix.task == 'fuzz'
@@ -308,6 +311,16 @@ jobs:
         if: matrix.task == 'fuzz'
         run: cargo +"$RUST_NIGHTLY" fuzz run provenance -- -max_total_time=60 -max_len=131072
 
+      - name: Fuzz recursive edits and arbitrary certificates
+        if: matrix.task == 'fuzz'
+        run: cargo +"$RUST_NIGHTLY" fuzz run deduction -- -max_total_time=60 -max_len=194
+
+      - name: Fuzz native knowledge profiles and canonical round trips
+        if: matrix.task == 'fuzz'
+        run: |
+          mkdir -p fuzz/corpus/knowledge
+          cp fuzz/seeds/knowledge/* fuzz/corpus/knowledge/
+          cargo +"$RUST_NIGHTLY" fuzz run knowledge -- -max_total_time=60 -max_len=65536
       - name: Verify fuzzing lockfile is unchanged
         if: matrix.task == 'fuzz' && !cancelled()
         run: git diff --exit-code HEAD -- fuzz/Cargo.lock

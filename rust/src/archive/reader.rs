@@ -149,6 +149,7 @@ impl RangeReader for LocalFile {
 pub struct ArchiveReader<R> {
     index: Index<R>,
     authority: Arc<auth::ArchivedAuthority>,
+    content: Content,
 }
 
 impl<R: RangeReader> ArchiveReader<R> {
@@ -389,7 +390,7 @@ impl<R: RangeReader> ArchiveReader<R> {
     ) -> Result<Self, ArchiveError> {
         let (mut index, content) =
             Index::open(source, pin, synchronous).await?;
-        if content != Content::Definitions {
+        if !content.definitions() {
             return Err(ArchiveError::Version);
         }
         index.decoders = cache.map(|cache| cache.select(pin)).transpose()?;
@@ -405,7 +406,93 @@ impl<R: RangeReader> ArchiveReader<R> {
             })
             .await?
             .ok_or(ArchiveError::Invalid)?;
-        Ok(Self { authority, index })
+        Ok(Self {
+            authority,
+            index,
+            content,
+        })
+    }
+
+    async fn extension(
+        &self,
+        access: &Access,
+        name: &crate::Name,
+        runtime: &impl TrustedRuntime,
+        provider: &impl PermissionProvider,
+    ) -> Option<Vec<u8>> {
+        let target = &access.route.target;
+        if self.content != Content::Knowledge ||
+            access.route.operation != Operation::Read ||
+            !matches!(target,crate::Reference::Symbol(owner) if owner==&access.instance.owner) ||
+            name.as_str().len() > 255 ||
+            !self.permitted(access, runtime, provider).await.ok()?
+        {
+            return None;
+        }
+        self.index
+            .record(
+                &format!("k/{}/{name}", target_key(target)),
+                Kind::Definition,
+                |record| Ok(payload(record)?.to_vec()),
+            )
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Reconstructs every clause after live admission of the program owner.
+    /// A valid program confers no right to read facts or release conclusions.
+    pub async fn program(
+        &self,
+        access: &Access,
+        name: &crate::Name,
+        runtime: &impl TrustedRuntime,
+        provider: &impl PermissionProvider,
+    ) -> Option<crate::rules::Program> {
+        let bytes = self.extension(access, name, runtime, provider).await?;
+        crate::rules::Program::from_bytes(&bytes).ok()
+    }
+
+    /// Loads a checked type universe under the anchor's read authority.
+    pub async fn shapes(
+        &self,
+        access: &Access,
+        name: &crate::Name,
+        runtime: &impl TrustedRuntime,
+        provider: &impl PermissionProvider,
+    ) -> Option<crate::shapes::Schema> {
+        let bytes = self.extension(access, name, runtime, provider).await?;
+        let schema = crate::shapes::Schema::from_bytes(&bytes).ok()?;
+        let owner = &access.instance.owner;
+        (schema.module().ontology() == owner.key().ontology() &&
+            schema.module().version() == owner.version())
+        .then_some(schema)
+    }
+
+    /// Resolves the exact type universe and rechecks the complete action
+    /// graph. Fresh authorization is mandatory before every actual effect.
+    pub async fn composition(
+        &self,
+        access: &Access,
+        name: &crate::Name,
+        runtime: &impl TrustedRuntime,
+        provider: &impl PermissionProvider,
+    ) -> Option<crate::composition::Plan> {
+        let bytes = self.extension(access, name, runtime, provider).await?;
+        let (header, rest) = bytes
+            .split_at_checked(bytes.iter().position(|byte| *byte == 0)?)?;
+        let schema_name: Option<crate::Name> = super::decode(header).ok()?;
+        if super::encode(&schema_name).ok()? != header {
+            return None;
+        }
+        let schema = match schema_name {
+            Some(id) => {
+                Some(self.shapes(access, &id, runtime, provider).await?)
+            },
+            None => None,
+        };
+        crate::composition::Plan::from_bytes(rest.get(1..)?, schema.as_ref())
+            .ok()
     }
 
     /// Returns only the requested and currently authorized symbol or field.

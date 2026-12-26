@@ -184,14 +184,28 @@ fn version(pair: Token<'_>) -> Parsed<Text<'_>> {
 
 fn ontology(pair: Token<'_>) -> Parsed<Ontology<'_>> {
     let mut children = Children::new(pair);
-    Ok(Ontology {
+    let mut module = Ontology {
         name: path(children.required()?),
         version: version(children.required()?)?,
-        declarations: children
-            .rest()
-            .map(|pair| node(pair, declaration))
-            .collect::<Result<_, _>>()?,
-    })
+        declarations: Vec::new(),
+        extensions: Vec::new(),
+    };
+    for child in children.rest() {
+        if child.as_rule() == Rule::extension {
+            module.extensions.push(node(child, |block| {
+                let mut parts = Children::new(block);
+                Ok(super::ast::Extension {
+                    profile: name(&parts.required()?),
+                    name: name(&parts.required()?),
+                    anchor: name(&parts.required()?),
+                    body: parts.required()?.as_str(),
+                })
+            })?);
+        } else {
+            module.declarations.push(node(child, declaration)?);
+        }
+    }
+    Ok(module)
 }
 
 fn declaration(pair: Token<'_>) -> Parsed<Declaration<'_>> {

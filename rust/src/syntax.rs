@@ -33,11 +33,11 @@ mod security;
 pub use ast::{
     Access, AccessMember, Action, ActionClause, Annotation, BinaryOp,
     BinaryTerm, Binding, Cardinality, Declaration, Derivation, Effect,
-    EnumVariant, Enumeration, Expression, Field, FieldGuard, FieldKind,
-    Import, ImportKind, ImportSelection, Invariant, Label, LabelMember,
-    Literal, Member, Name, Node, Ontology, OwnedAttribute, Path, Permission,
-    Policy, PolicyKind, Projection, Record, Retry, Role, Source, Span,
-    SyntaxTree, Text, Type, TypedName, UnaryOp, UpperBound, View,
+    EnumVariant, Enumeration, Expression, Extension, Field, FieldGuard,
+    FieldKind, Import, ImportKind, ImportSelection, Invariant, Label,
+    LabelMember, Literal, Member, Name, Node, Ontology, OwnedAttribute, Path,
+    Permission, Policy, PolicyKind, Projection, Record, Retry, Role, Source,
+    Span, SyntaxTree, Text, Type, TypedName, UnaryOp, UpperBound, View,
 };
 pub use diagnostic::{ErrorCode, ParseError};
 pub use parser::{parse_source, parse_sources};
