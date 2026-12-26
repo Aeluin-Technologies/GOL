@@ -796,6 +796,7 @@ async fn docker_rustfs_benchmark() -> TestResult {
         for (strategy, ram_bytes, parallelism) in [
             ("sparse", 0, 1),
             ("cached", 16 * 1024 * 1024, 1),
+            ("definitions", 16 * 1024 * 1024, 1),
             ("grouped", 0, 4),
         ] {
             let store = connect(
@@ -807,6 +808,11 @@ async fn docker_rustfs_benchmark() -> TestResult {
                 },
             )
             .await?;
+            let store = if strategy == "definitions" {
+                store.with_definition_cache()
+            } else {
+                store
+            };
             let mut opened = Vec::new();
             let mut lookup = Vec::new();
             let mut links = Vec::new();

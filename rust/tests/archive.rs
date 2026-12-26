@@ -602,3 +602,138 @@ fn migration_preserves_golc_and_its_independent_pin() -> fixture::TestResult {
     ArchiveReader::open(archive.bytes(), pin)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn warm_definitions_still_check_revocation_and_corrupt_ranges()
+-> fixture::TestResult {
+    use galadril_ontology::archive::DefinitionCache;
+    let project = fixture::project(0, false)?;
+    let environment = fixture::environment(&project)?;
+    let compilation = compile(&project, &environment);
+    let security = compilation.publishable().ok_or("contract")?;
+    let runtime = fixture::runtime(security);
+    let access = fixture::access(
+        &project,
+        "Document",
+        None,
+        "document",
+        Operation::Read,
+    )?;
+    let archive = compile_archive(&project, &environment)?;
+    let cache = DefinitionCache::default();
+    let trace = Trace::default();
+    let open = || {
+        ArchiveReader::open_cached(
+            Observed(archive.bytes(), trace.clone()),
+            archive.pin(),
+            &cache,
+        )
+    };
+    let cold = open().await?;
+    assert!(
+        cold.invariant_contract(&access, &runtime, &All)
+            .await
+            .is_some()
+    );
+    let initial = trace.take()?;
+    let warm = open().await?;
+    assert!(std::ptr::eq(cold.versions(), warm.versions()));
+    assert!(
+        warm.invariant_contract(&access, &runtime, &Refuse)
+            .await
+            .is_none()
+    );
+    assert!(
+        warm.invariant_contract(&access, &runtime, &All)
+            .await
+            .is_some()
+    );
+    let fetched = trace.take()?;
+    for (offset, _) in initial {
+        assert!(fetched.iter().any(|(start, _)| *start == offset));
+        let mut bad = archive.bytes().to_vec();
+        *bad.get_mut(usize::try_from(offset)?).ok_or("offset")? ^= 1;
+        if let Ok(reader) =
+            ArchiveReader::open_cached(bad.as_slice(), archive.pin(), &cache)
+                .await
+        {
+            assert!(
+                reader
+                    .invariant_contract(&access, &runtime, &All)
+                    .await
+                    .is_none()
+            );
+        }
+    }
+    let mut changed = fixture::environment(&project)?;
+    changed.revision = AuthorityRevision::new(
+        VersionedName::new("other.deployment".parse()?, Version::new(1, 0, 0)),
+        [11; 32],
+    );
+    let replacement = compile_archive(&project, &changed)?;
+    let next = ArchiveReader::open_cached(
+        replacement.bytes(),
+        replacement.pin(),
+        &cache,
+    )
+    .await?;
+    assert_ne!(cold.versions(), next.versions());
+    assert_eq!(next.versions().contract, changed.revision);
+    Ok(())
+}
+
+#[tokio::test]
+async fn measure_verified_definitions() -> fixture::TestResult {
+    use std::time::Instant;
+
+    use galadril_ontology::archive::DefinitionCache;
+    let project = fixture::project(0, false)?;
+    let environment = fixture::environment(&project)?;
+    let compilation = compile(&project, &environment);
+    let security = compilation.publishable().ok_or("contract")?;
+    let archive = compile_archive(&project, &environment)?;
+    let access = fixture::access(
+        &project,
+        "Document",
+        None,
+        "document",
+        Operation::Read,
+    )?;
+    let cache = DefinitionCache::default();
+    let runtime = fixture::runtime(security);
+    for pass in 0..if cfg!(debug_assertions) { 1 } else { 51 } {
+        for cached in [pass % 2 == 0, pass % 2 != 0] {
+            let start = Instant::now();
+            let reader = if cached {
+                ArchiveReader::open_cached(
+                    archive.bytes(),
+                    archive.pin(),
+                    &cache,
+                )
+                .await?
+            } else {
+                ArchiveReader::open_async(archive.bytes(), archive.pin())
+                    .await?
+            };
+            let open = start.elapsed().as_nanos();
+            let start = Instant::now();
+            for _ in 0..8 {
+                assert!(
+                    reader
+                        .invariant_contract(&access, &runtime, &All)
+                        .await
+                        .is_some()
+                );
+                assert!(
+                    reader
+                        .invariant_contract(&access, &runtime, &Refuse)
+                        .await
+                        .is_none()
+                );
+            }
+            let check = start.elapsed().as_nanos();
+            println!("GOL_DECODE,{pass},{cached},{open},{check}");
+        }
+    }
+    Ok(())
+}

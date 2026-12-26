@@ -3,6 +3,7 @@
 mod builder;
 mod container;
 mod contract;
+mod definitions;
 #[cfg(test)]
 #[path = "../../tests/support/instance_archives.rs"]
 mod instance_tests;
@@ -17,6 +18,7 @@ pub use contract::{
     ArchiveError, ArchivePin, Direction, InvariantContractError, Symbol,
 };
 pub(crate) use contract::{decode, encode};
+pub use definitions::DefinitionCache;
 pub use reader::{ArchiveReader, LocalFile, RangeReader, RangeRequest};
 #[cfg(feature = "parser")]
 pub use writer::{CompiledArchive, compile_archive};

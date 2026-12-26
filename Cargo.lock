@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "galadril-ontology"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aws-sdk-s3",
  "cedar-policy",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "golc-wire"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flatbuffers",
 ]

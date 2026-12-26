@@ -108,6 +108,7 @@ pub struct Versions {
 }
 
 /// Static data required to gate a single route.
+#[derive(Clone)]
 pub struct Descriptor {
     pub(super) resource_type: EntityTypeName,
     pub(super) bindings: Vec<Permission>,
@@ -170,6 +171,7 @@ impl Descriptor {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Permission {
     pub name: Name,
     pub binding: AccessBinding,

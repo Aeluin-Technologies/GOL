@@ -51,6 +51,7 @@ pub struct RemoteStore {
     pub(super) cache: Arc<Cache>,
     pub(super) counters: Arc<Counters>,
     pub(super) range_flights: Arc<RangeFlights>,
+    pub(super) definitions: Option<crate::archive::DefinitionCache>,
 }
 
 impl RemoteStore {
@@ -120,7 +121,20 @@ impl RemoteStore {
             cache,
             counters: Arc::default(),
             range_flights: Arc::default(),
+            definitions: None,
         })
+    }
+
+    /// Enables an additional cache of already decoded, immutable definitions.
+    ///
+    /// The range cache budget is unchanged. Up to 256 KiB of authority input
+    /// and 128 route payloads of at most 4 KiB plus their parsed objects
+    /// are retained for the current pin. Outstanding readers may retain a
+    /// previous pin. Enable once before cloning a tenant's store.
+    #[must_use]
+    pub fn with_definition_cache(mut self) -> Self {
+        self.definitions = Some(crate::archive::DefinitionCache::default());
+        self
     }
 
     /// Reads the current generation for use as an expected publication value.
