@@ -157,6 +157,10 @@ fn canonical_types_replay_sorted_declarations_and_reject_malleability()
         // equivalent declaration order
         refine A=i64[-1..1]; record Box { x:A; y:bool; }"#;
     let mut bytes = Schema::compile(a)?.canonical_bytes()?;
+    let frozen = br#"module m version"1.0.0";refine A=i64[-1..1];record Box{x:A;y:bool;}"#;
+    let mut expected = b"GOLT\x01\0\0\0\x43".to_vec();
+    expected.extend_from_slice(frozen);
+    assert_eq!(bytes, expected);
     assert_eq!(bytes, Schema::compile(b)?.canonical_bytes()?);
     assert_eq!(bytes, Schema::from_bytes(&bytes)?.canonical_bytes()?);
     for end in 0..bytes.len() {
@@ -190,6 +194,76 @@ fn interval_refinements_follow_the_finite_membership_oracle() -> TestResult {
                 );
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn branch_dependencies_narrow_release_and_poison_insufficient_clearance()
+-> TestResult {
+    let schema = Schema::compile(
+        r#"module m version "1.0.0";
+      refine Count = i64[0..10] @destination(A) @destination(B);
+      union State @destination(B) @destination(C) {
+          Absent: bool;
+          Present: Count;
+      }
+      record Guarded @label(Restricted) @purpose(review) { state: State; }
+      record Export @purpose(report) { payload: Guarded; }"#,
+    )?;
+    let export = schema.requirements("Export")?;
+    assert_eq!(export.flow.destinations, Some(["B".parse()?].into()));
+    assert_eq!(export.flow.purposes, Some(Default::default()));
+    let mut context = Computation::from_inputs(
+        Clearance::new(Classification::Confidential),
+        Flow::new(Classification::Public),
+    )?;
+    assert!(
+        schema
+            .observe(&mut context, "Guarded", b"{}", &Requirements::default())
+            .is_err()
+    );
+    assert!(context.current_label().is_err());
+    assert_eq!(Schema::from_bytes(&schema.canonical_bytes()?)?, schema);
+    Ok(())
+}
+
+#[test]
+fn recursion_has_a_base_case_and_bounded_inspection() -> TestResult {
+    let schema = Schema::compile(
+        r#"module m version "1.0.0";
+        union List { End: bool; Next: Cons; }
+        record Cons { head: i64; tail: List; }
+    "#,
+    )?;
+    let mut payload = r#"{"tag":"End","value":true}"#.to_owned();
+    for depth in 1..=17 {
+        payload = format!(
+            r#"{{"tag":"Next","value":{{"fields":{{"head":1,"tail":{payload}}},"type":"Cons"}}}}"#
+        );
+        assert_eq!(
+            schema.validate("List", payload.as_bytes()).is_ok(),
+            depth < 16
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_implementations_are_monotone_in_the_static_floor() -> TestResult {
+    let mut body =
+        r#"module m version "1.0.0"; interface Base { value: String; }"#
+            .to_owned();
+    let mut previous = Requirements::default();
+    for i in 0..16 {
+        body.push_str(&format!(
+            "record R{i} implements Base @requires(g{i}) {{ value: String; }}"
+        ));
+        let schema = Schema::compile(&body)?;
+        let floor = schema.requirements("Base")?;
+        assert_eq!(previous.join(floor), *floor);
+        assert_eq!(floor.obligations.len(), i + 1);
+        previous.clone_from(floor);
     }
     Ok(())
 }
