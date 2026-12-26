@@ -1,0 +1,4 @@
+module sensor.data version "1.0.0";
+refine Percent = i64[0..100] @label(Internal) @requires(sensor.read);
+interface Reading { value: Percent; }
+record Sample implements Reading { value: Percent; }

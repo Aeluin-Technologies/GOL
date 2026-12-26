@@ -38,3 +38,9 @@ name = "deduction"
 path = "fuzz_targets/deduction.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "knowledge"
+path = "fuzz_targets/knowledge.rs"
+test = false
+doc = false

@@ -77,6 +77,9 @@ jobs:
           git rev-parse HEAD >> runner.txt
           cargo run --locked --release --no-default-features --features archive --example evidence_scaling > scaling.csv
 
+      - name: Measure native knowledge costs
+        run: cargo run --locked --release --no-default-features --features archive --example knowledge_scaling > knowledge-scaling.csv
+
       - name: Upload evidence measurements
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -84,6 +87,7 @@ jobs:
           path: |
             runner.txt
             scaling.csv
+            knowledge-scaling.csv
           if-no-files-found: error
 
       - name: Check shared scalar codec from Python and JVM
@@ -309,6 +313,12 @@ jobs:
         if: matrix.task == 'fuzz'
         run: cargo +"$RUST_NIGHTLY" fuzz run deduction -- -max_total_time=60 -max_len=194
 
+      - name: Fuzz native knowledge profiles and canonical round trips
+        if: matrix.task == 'fuzz'
+        run: |
+          mkdir -p fuzz/corpus/knowledge
+          cp fuzz/seeds/knowledge/* fuzz/corpus/knowledge/
+          cargo +"$RUST_NIGHTLY" fuzz run knowledge -- -max_total_time=60 -max_len=65536
       - name: Verify fuzzing lockfile is unchanged
         if: matrix.task == 'fuzz' && !cancelled()
         run: git diff --exit-code HEAD -- fuzz/Cargo.lock

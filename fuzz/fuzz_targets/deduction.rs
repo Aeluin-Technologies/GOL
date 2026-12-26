@@ -37,6 +37,17 @@ fn compare(data: &[u8]) -> Result<(), Error> {
     let prior = verify(&initial, &Reference.derive(&initial)?)?;
     let edited = prior.revise(&next)?;
     let fresh = verify(&next, &Reference.derive(&next)?)?;
+    use galadril_ontology::certification::{self, Pin};
+    let pin = Pin::new([2; 32], [3; 32], [4; 32])?;
+    let encoded = certification::encode(pin, &edited)?;
+    assert_eq!(encoded, certification::encode(pin, &fresh)?);
+    let replayed = certification::verify(pin, &next, &encoded)?;
+    assert_eq!(replayed.supports(), fresh.supports());
+    let mut altered = encoded;
+    if let Some(byte) = altered.get_mut(usize::from(*old)) {
+        *byte ^= 1;
+        assert!(certification::verify(pin, &next, &altered).is_err());
+    }
     assert_eq!(edited.atoms(), fresh.atoms());
     assert_eq!(edited.supports(), fresh.supports());
     if let Ok(other) = verify(&next, &Certificate::new(next.scope(), &steps)?)
