@@ -199,3 +199,38 @@ fn canonical_origin_and_tuple_order_survive_reordering() -> Test {
     assert!(original.verify_bytes(&extra).is_err());
     Ok(())
 }
+
+#[test]
+fn golden_program_rejects_truncation_and_forged_execution() -> Test {
+    let golden = b"GOLD\x01\0\0\0\x36domain D=A;input E(D);output R(D);rule a:R(?x):-E(?x);\0\x04\0\x01\0\x01\x01\0\0\x01\0\x02\x01\0\0";
+    let compiled = Program::from_bytes(golden)?;
+    assert_eq!(compiled.canonical_bytes()?, golden);
+    for length in 0..golden.len() {
+        let prefix = golden.get(..length).ok_or(Error::Fidelity)?;
+        assert!(Program::from_bytes(prefix).is_err());
+    }
+    for index in 63..golden.len() {
+        let mut forgery = *golden;
+        *forgery.get_mut(index).ok_or(Error::Fidelity)? ^= 1;
+        assert!(Program::from_bytes(&forgery).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn constants_and_collapsed_conjunctions_keep_all_origins() -> Test {
+    let program = Program::compile(
+        "domain D=A|B;input E(D);output R(D);
+        rule a:R(A):-E(A);
+        rule b:R(?x):-E(?x), E(A);",
+    )?;
+    let fact = program.atom("E", &["A"], Support)?;
+    let snapshot = program
+        .snapshot(Scope::new([1; 32], program.digest()?, 1)?, &[fact])?;
+    let model = verify(&snapshot, &Reference.derive(&snapshot)?)?;
+    assert_eq!(model.supports().len(), 2);
+    assert_eq!(program.rules().len(), 3);
+    assert!(model.contains(program.atom("R", &["A"], Support)?));
+    assert!(!model.contains(program.atom("R", &["B"], Support)?));
+    Ok(())
+}
