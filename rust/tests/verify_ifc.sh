@@ -2,6 +2,19 @@
 # Verify the exact executable kernel; an unavailable verifier fails this gate.
 set -euo pipefail
 
+knowledge="$(dirname "$0")/../proofs/knowledge.rs"
+kernel="$(dirname "$0")/../src/knowledge_kernel.rs"
+if grep -En '(^|[^[:alnum:]_])(assume|admit|external_body|axiom)([^[:alnum:]_]|$)' "$knowledge" "$kernel"; then
+    exit 1
+fi
+grep -Fxq '#[path = "../src/knowledge_kernel.rs"]' "$knowledge"
+for operation in follows covers precedes within compatible exponent product shift bounded_product coordinate; do
+    if ! grep -Fq "pub(crate) fn $operation(" "$kernel" || ! grep -Fq "kernel::$operation(" "$knowledge"; then
+        printf 'Missing production decision or Verus binding for %s\n' "$operation" >&2
+        exit 1
+    fi
+done
+
 verifier="${VERUS_BIN:-verus}"
 required='0.2026.10.04.426d8b0'
 if ! command -v "$verifier" >/dev/null 2>&1; then
@@ -19,6 +32,5 @@ trap 'rm -rf "$work"' EXIT
 "$verifier" "$proof" --no-cheating --compile -o "$work/ifc-verified" | tee "$work/report"
 grep -Eq 'verification results:: (2[8-9]|[3-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
 
-knowledge="$(dirname "$0")/../proofs/knowledge.rs"
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
 grep -Eq 'verification results:: [1-9][0-9]+ verified, 0 errors' "$work/knowledge-report"
