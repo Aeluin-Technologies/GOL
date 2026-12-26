@@ -327,16 +327,16 @@ fn maintained_prefix_repairs_rank_against_surviving_deep_rows() -> Test {
     for (state, c, d) in [(&longer, 2, 3), (&shorter, 1, 2), (&repaired, 2, 3)]
     {
         assert_eq!(
-            state.model.rows.get(&reach("C")).map(|s| s.depth),
+            state.view.model.rows.get(&reach("C")).map(|s| s.depth),
             Some(c)
         );
         assert_eq!(
-            state.model.rows.get(&reach("D")).map(|s| s.depth),
+            state.view.model.rows.get(&reach("D")).map(|s| s.depth),
             Some(d)
         );
         let cold = program.solve(&state.facts, &|| false)?;
-        assert_eq!(state.model.rows, cold.rows);
-        assert_eq!(state.model.supports, cold.supports);
+        assert_eq!(state.view.model.rows, cold.rows);
+        assert_eq!(state.view.model.supports, cold.supports);
     }
     Ok(())
 }
@@ -385,6 +385,7 @@ fn maintained_prefix_preserves_occurrences_and_reseeds_alternatives() -> Test {
     ] {
         assert_eq!(
             revision
+                .view
                 .model
                 .rows
                 .get(&root)
@@ -393,14 +394,18 @@ fn maintained_prefix_preserves_occurrences_and_reseeds_alternatives() -> Test {
             Some(witness)
         );
         let cold = program.solve(&revision.facts, &|| false)?;
-        assert_eq!(revision.model.rows, cold.rows);
-        assert_eq!(revision.model.supports, cold.supports);
+        assert_eq!(revision.view.model.rows, cold.rows);
+        assert_eq!(revision.view.model.supports, cold.supports);
     }
     assert!(only_y.generator_work > 0);
     assert_eq!(single.generator_work, 0);
     assert_eq!(replaced.generator_work, 0);
-    assert!(empty.model.rows.is_empty());
-    assert!(empty.model.supports.is_empty());
+    // Occurrence replacement must still replay, but it does not change
+    // the founded support graph, proof depths or witness tie order.
+    assert!(replaced.replay_work > 0);
+    assert_eq!(replaced.rank_work, 0);
+    assert!(empty.view.model.rows.is_empty());
+    assert!(empty.view.model.supports.is_empty());
     assert!(matches!(
         empty.apply(&[(3, Some(y))], &mut meter),
         Err(Error::Duplicate)
@@ -460,11 +465,11 @@ fn maintained_prefix_every_three_node_graph_in_gray_order() -> Test {
         assert_eq!(state.facts, expected);
         compare(&program, &eager, &expected)?;
         let cold = program.solve(&expected, &|| false)?;
-        assert_eq!(state.model.rows, cold.rows);
-        assert_eq!(state.model.supports, cold.supports);
+        assert_eq!(state.view.model.rows, cold.rows);
+        assert_eq!(state.view.model.supports, cold.supports);
     }
     let final_state = state.apply(&[(0, None)], &mut revision_meter())?;
-    assert!(final_state.model.rows.is_empty());
+    assert!(final_state.view.model.rows.is_empty());
     let public = history.iter().map(Vec::as_slice).collect::<Vec<_>>();
     assert_eq!(program.audit_history(&public, &|| false), Err(Error::Limit));
     Ok(())
@@ -500,8 +505,8 @@ fn maintained_prefix_atomic_cancellation_and_sibling_isolation() -> Test {
         ));
     }
     let retry = left.apply(&batch, &mut meter)?;
-    assert_eq!(retry.model.rows, expected.model.rows);
-    assert_eq!(retry.model.supports, right.model.supports);
+    assert_eq!(retry.view.model.rows, expected.view.model.rows);
+    assert_eq!(retry.view.model.supports, right.view.model.supports);
     let insert = [(1, Some(a.clone()))];
     program.audit_history(&[&insert, &batch], &|| false)?;
     assert_eq!(
@@ -561,11 +566,14 @@ fn maintained_prefix_dispatch_avoids_disconnected_joins() -> Test {
     let cold =
         super::join::derive(&program.schema, &updated.facts, &mut cold_meter)?;
     let cold_work = super::WORK - cold_meter.remaining;
-    assert_eq!(cold.rows, updated.model.rows);
-    assert_eq!(cold.supports, updated.model.supports);
+    assert_eq!(cold.rows, updated.view.model.rows);
+    assert_eq!(cold.supports, updated.view.model.supports);
     assert!(updated.generator_work > 0 && updated.generator_work < cold_work);
     let total = before_work - meter.remaining;
     let bytes = before_bytes - meter.bytes;
+    // The old implementation rebuilt its predecessor's full transpose
+    // on every edit (827 units). Require at least 20% fewer visits here.
+    assert!(total <= 661, "retained insertion used {total} units");
     assert!(updated.rank_work > 0 && updated.replay_work > 0);
     assert!(
         total >

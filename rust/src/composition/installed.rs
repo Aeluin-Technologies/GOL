@@ -15,6 +15,7 @@ use crate::QualifiedName;
 use crate::shapes::Schema;
 
 mod graph;
+pub mod join;
 
 /// One declaration of the independently approved installation. Supply one
 /// row per port, used event and action, including actions with no routes.
