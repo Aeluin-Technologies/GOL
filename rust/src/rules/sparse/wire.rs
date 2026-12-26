@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use super::{Error, SparseProgram};
 use crate::rules::{Clause, MAX_SOURCE, Term};
 
-const HEADER: &[u8] = b"GOLD\x02\0\0\0\x07";
+pub(super) const HEADER: &[u8] = b"GOLD\x02\0\0\0\x07";
 const MAX_IMAGE: usize = 262_144;
 
 fn byte(size: usize) -> Result<u8, Error> {

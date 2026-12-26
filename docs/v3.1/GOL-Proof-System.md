@@ -160,3 +160,33 @@ host compliance. Keep external solver proofs disabled until the translator,
 fragment, original obligation binding and complete proof replay are checked.
 Reject holes, unsupported steps and inconclusive results. A theorem count
 alone cannot qualify an adapter.
+
+## Implemented static replay boundary
+
+The [in-memory verifier](../../rust/src/rules/sparse/replay.rs) supports one
+claim family for [static GOLD v2](../gold-v2.md). The host supplies the exact
+nine-byte GOLD requirement (version 2 and mask 7), authenticated scope,
+compiler build, checker build and canonical program commitments. Reject
+unknown masks and missing commitments. The static proof type fixes the
+interpretation to signed tuple closure, canonical minimum-depth witnesses
+and complete substitutions. It has no GOLE encoding.
+
+After independent host admission, the producer uses
+`SparseProgram::prove_static`. At verification the caller supplies the
+expected pins, GOLD bytes and complete authorized input tuples again.
+`StaticProof::verify` checks the bindings and reconstructs the typed
+program under the independent digest. It preflights nominal membership,
+base and derived row shape and logical reservations for rows and supports
+before the separate source-order checker builds its columns. Verification
+starts with fresh logical limits and never consumes generator indexes.
+The candidate uses internal ordered maps. No external decoder accepts
+untrusted lengths, order or duplicate keys. The verifier returns only
+success or private failure. It provides no access to the candidate.
+
+The scope pin must bind the full [admission envelope](../scalable-knowledge.md#3-admitted-universe-and-noninterference),
+including occurrence identities, empty seals and historical obligations.
+The host supplies the authorized projection to distinct tuples and verifies
+binary identity and current authority. The checker establishes tuple-level
+claims only. It cannot establish occurrence completeness, authenticated
+catalogue coverage, live custody, release permission or recovery. P2
+publication and portable GOLE v2 replay remain disabled.

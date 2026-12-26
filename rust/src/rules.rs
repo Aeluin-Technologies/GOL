@@ -14,6 +14,7 @@ mod expand;
 mod source;
 mod sparse;
 pub use sparse::SparseProgram;
+pub use sparse::replay::{StaticProof, StaticProofPin};
 mod typing;
 mod wire;
 
