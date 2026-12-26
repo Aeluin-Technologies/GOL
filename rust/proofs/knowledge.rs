@@ -156,6 +156,50 @@ fn pivot_admission(position: usize, pivot: usize, depth: usize, round: usize) {
 
 verus! {
 
+/// Abstract point-tick model with signed 64-bit ticks and unsigned 64-bit
+/// offsets. Widen before arithmetic. Endpoint admission is necessary even
+/// when a particular interior shift fits. Inverse intervals are inclusive.
+proof fn shift_bounds(t: int, e: int, l: int, u: int, d: int)
+    requires
+        i64::MIN <= t <= i64::MAX,
+        i64::MIN <= e <= i64::MAX,
+        0 <= l <= d <= u <= u64::MAX,
+    ensures
+        i128::MIN <= t - u <= t - d <= t - l <= i128::MAX,
+        i128::MIN <= t + l <= t + d <= t + u <= i128::MAX,
+        i128::MIN <= e - u <= e - l <= i128::MAX,
+        i128::MIN <= e + l <= e + u <= i128::MAX,
+        i64::MIN <= t - u && t - l <= i64::MAX ==> i64::MIN <= t - d <= i64::MAX,
+        i64::MIN <= t + l && t + u <= i64::MAX ==> i64::MIN <= t + d <= i64::MAX,
+        (t - u <= e <= t - l) == (e + l <= t <= e + u),
+        (t + l <= e <= t + u) == (e - u <= t <= e - l),
+        (e == t - d) == (t == e + d),
+        (e == t + d) == (t == e - d),
+{
+}
+
+spec fn clipped_rank(first: int, last: int, point: int) -> int {
+    if point < first { 1 }
+    else if point > last { last - first + 2 }
+    else { 1 + point - first }
+}
+
+/// Map a finite window to positive History ranks. A mathematical endpoint
+/// after the last tick uses the extra rank even when last is i64::MAX.
+/// The caller establishes the point encoding and checks the window bound.
+proof fn window_rank(first: int, last: int, t: int, a: int, b: int)
+    requires
+        i64::MIN <= first <= t <= last <= i64::MAX,
+        last - first + 1 <= 4096,
+    ensures
+        1 <= 1 + t - first <= 4096,
+        1 <= clipped_rank(first, last, a) <= last - first + 2 <= 4097,
+        1 <= clipped_rank(first, last, b) <= last - first + 2,
+        (a <= t < b) == (clipped_rank(first, last, a) <= 1 + t - first
+            < clipped_rank(first, last, b)),
+{
+}
+
 spec fn owns_round(depths: Seq<nat>, round: nat, pivot: int) -> bool {
     0 <= pivot < depths.len() && depths[pivot] == round &&
         forall |i:int| 0 <= i < depths.len() ==> #[trigger] depths[i] <= round
