@@ -45,6 +45,17 @@ fn profile_admission(version: u32, kind: u32) {
     }
 }
 
+/// The runtime supplies endpoint comparisons from the checked forest.
+#[verus_verify]
+fn equality_coverage(same:bool) {
+    let required = kernel::equality_edge(true,same);
+    let negative = kernel::equality_edge(false,same);
+    proof! {
+        assert(required == same);
+        assert(negative);
+    }
+}
+
 /// Survivors have arrival zero. A new positive round may use them on
 /// either side of the pivot, never as its arrival. Encoding and index
 /// completeness are caller obligations.
@@ -1930,5 +1941,34 @@ proof fn repeated_witness()
     repeated_occurrence(v,o,literals,n,7,0,0,0,1);
     assert(value(v,n,literal.terms[0]) == 1);
     assert(value(v,n,literal.terms[1]) == 1);
+}
+// Each adjacent pair is a checked positive edge. The sequence contains
+// the class label of each endpoint, not the original identity. This proves
+// coverage along arbitrary finite paths, not the BFS implementation.
+proof fn equality_path(labels:Seq<int>, end:int)
+    requires 0 <= end < labels.len(),
+        forall |i:int| 0 <= i < end ==> #[trigger] labels[i] == labels[i+1],
+    ensures labels[0] == labels[end],
+    decreases end,
+{
+    if end > 0 {
+        assert(labels[end-1] == labels[end]);
+        equality_path(labels,end-1);
+    }
+}
+
+// Abstract the canonical comparator by its ranks in the authenticated
+// total order. Checking adjacent strict increase suffices for every pair
+// of local positions, including nonadjacent parallel edge identifiers.
+proof fn equality_order(ranks:Seq<int>, first:int, last:int)
+    requires 0 <= first < last < ranks.len(),
+        forall |i:int| 0 <= i < last ==> #[trigger] ranks[i] < ranks[i+1],
+    ensures ranks[first] < ranks[last],
+    decreases last-first,
+{
+    assert(ranks[last-1] < ranks[last]);
+    if first < last-1 {
+        equality_order(ranks,first,last-1);
+    }
 }
 } // verus!

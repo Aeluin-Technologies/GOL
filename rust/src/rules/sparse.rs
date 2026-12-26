@@ -8,6 +8,7 @@ use super::{Error, Origin, Polarity, Schema, Tuple, source};
 
 mod checker;
 pub(super) mod dynamic;
+pub(super) mod equality;
 mod index;
 mod join;
 mod maintenance;

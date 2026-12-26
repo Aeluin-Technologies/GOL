@@ -15,6 +15,7 @@ mod source;
 mod sparse;
 pub use sparse::SparseProgram;
 pub use sparse::dynamic::{ProjectedCut, ProjectedFact, ProjectionPlan};
+pub use sparse::equality::{EqualityEdit, EqualityPlan};
 pub use sparse::replay::{
     StaticAdmission, StaticEvidence, StaticProof, StaticProofPin,
     StaticSegment,

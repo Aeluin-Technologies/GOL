@@ -128,7 +128,7 @@ pub struct Gate<'a> {
 }
 
 impl Gate<'_> {
-    pub(super) fn review<'a, T>(
+    pub(crate) fn review<'a, T>(
         &self,
         context: &mut Computation,
         inputs: impl IntoIterator<Item = &'a Dependency>,

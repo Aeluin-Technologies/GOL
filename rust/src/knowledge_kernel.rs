@@ -91,6 +91,17 @@ pub(crate) fn legacy_profile(
         }
 }
 
+/// Positive evidence must stay inside one class. Explicit refutation
+/// requires no merge and remains admissible even inside a class.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (positive ==> same_class),
+))]
+pub(crate) fn equality_edge(positive: bool, same_class: bool) -> bool {
+    !positive || same_class
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     result == (body && !known),
