@@ -402,3 +402,28 @@ are test designs. Acceptance still requires independent reader and writer
 review, adversarial test execution, actual old-reader refusal, audited
 resource bounds, verified lifecycle and recovery, and a distinct authority
 and publication review.
+
+## Private verifier implementation notes
+
+The [audit entry point](../../rust/src/rules/sparse/replay/segments.rs)
+takes borrowed, contiguous logical segments and corresponding manifest
+slices. The caller must enforce acquisition limits before buffering. No
+storage traversal or production writer is registered. The verifier derives
+canonical page boundaries from logical lengths, rebuilds every GOLP v1
+manifest and compares its whole encoding before reading records. It
+compares the two independent authorized streams byte for byte and validates
+their unique packing before computing the bound scope. It regenerates Q
+from the five authenticated deliveries, then requires exact catalogue byte
+equality under the separately approved digest. No allocation uses an offset
+or length read from Q.
+
+The private audit returns no model. It has no retry or continuation API.
+The host supplies a current, fenced admission callback and must protect all
+diagnostics and prevent restarting a failed operation with fresh budget.
+The shared operation meter additionally reserves 256 logical bytes per
+GOLD image byte before parsing, plus explicit dictionary, column,
+scratch and transport costs. Comparison charges use a fallible merge sort
+on the detached path. The parser and standard collections remain in the
+trusted base. Logical reservations are not a measured heap bound. The
+[fixture assembler](../../rust/src/rules/sparse/replay/segments/tests/vectors.rs)
+is test-only and uses separate hash and record construction.

@@ -5,6 +5,8 @@ use super::{
     Tuple, WORK, checker, wire,
 };
 
+mod segments;
+pub use segments::{StaticAdmission, StaticEvidence, StaticSegment};
 #[cfg(test)]
 mod static_replay;
 
