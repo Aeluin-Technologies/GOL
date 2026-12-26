@@ -1732,13 +1732,21 @@ proof fn repeated_witness()
     assert(v.width.drop_last().len() == 0);
     assert(positive(v.width.drop_last()));
     assert(positive(v.width));
+    assert(v.names[0] == 7 && v.domains[0] == 9);
+    assert(v.width[0] == 2 && o.values[0] == 1);
+    assert((o.lookup)(7) == Some(1int));
     assert(binding_check(v,o));
     assert forall |i:int| 0 <= i < literal.terms.len() implies (
-        exists |p:int| 0 <= p < v.names.len()
-            && #[trigger] v.names[p] == 7 && v.domains[p] == literal.signature[i]
+        match #[trigger] literal.terms[i] {
+            Term::Constant(c) => 0 <= c < (v.size)(literal.signature[i]),
+            Term::Variable(k) => exists |p:int| 0 <= p < v.names.len()
+                && #[trigger] v.names[p] == k && v.domains[p] == literal.signature[i],
+        }
     ) by {
-        assert(literal.signature[i] == 9);
-        assert(v.names[0] == 7 && v.domains[0] == literal.signature[i]);
+        assert(i == 0 || i == 1);
+        assert(literal.terms[i] == t && literal.signature[i] == 9);
+        assert(exists |p:int| 0 <= p < v.names.len()
+            && #[trigger] v.names[p] == 7 && v.domains[p] == literal.signature[i]);
     }
     assert(inspected(v,literal));
     let n = number(v.width,o.values);
