@@ -7,8 +7,8 @@ units use `--no-cheating --compile`. The gate checks key theorem names,
 production bindings, the absence of listed proof escapes and the verified
 count. Counts include auxiliary obligations and termination checks. The
 statements below give the scope of the guarantees. The [isolated Verus
-job](https://github.com/Aeluin-Technologies/GOL/actions/runs/51874371655/job/160378878701)
-at `7229dbd` reported 77 knowledge checks and zero errors. The isolated
+job](https://github.com/Aeluin-Technologies/GOL/actions/runs/51875723335/job/160383180280)
+at `c6dee7a` reported 81 knowledge checks and zero errors. The isolated
 branch omits the consuming modules. Its full Rust lint status therefore
 cannot qualify an assembled release.
 
@@ -111,6 +111,47 @@ This models fact changes under one program. Rust separately checks the
 tenant, program, exact rule map and immediate revision successor. An access
 revocation requires a new access decision. It does not assert logical
 deletion. Changes to program semantics require a new pinned evaluation.
+
+### Indexing only prior supports for pure deletions
+
+Let the prior base be `B`, the certified prior model `M`, and the entire
+program `P`. Let `A` contain exactly those records of `P` whose bodies are
+subsets of `M`. This includes enabled cyclic and alternative supports,
+even those absent from the certificate. With unique rule keys,
+`support_lookup` proves that selecting by the identifiers in the verified
+support set gives exactly `A`.
+
+For a new base `B′ ⊆ B`, `deletion_under` constructs two bounded traces.
+The first calls `revised_under` with `A`, including for cone construction,
+retained witnesses and consumer scheduling. The second calls `complete`
+from an empty trace with all of `P`. Both are certified for **all** of
+`P`. They have the same least model and the same set of enabled rule keys.
+The first uses at most `|A|` witness steps. It can still require a scan of
+the original program for verification.
+
+The argument applies to every selecting scheduler and every certified
+prior trace.
+
+1. `replay_reindex` transports the old trace to `A`. Every prefix is
+   contained in `M`, so every rule used by that trace is in `A`.
+2. `M` still contains the smaller base and remains closed under `A`.
+   Every valid prefix for the smaller base over `A` therefore stays
+   within `M`. No rule outside `A` can become enabled.
+3. `deletion_lift` transfers any trace certified over `A` back to `P`.
+   Its full enabled record set is unchanged by that transfer. The
+   ordinary equality results now apply on the complete program.
+
+`Index::for_edit` checks fact inclusion and uses the full index after
+any insertion, including a mixed edit. A previously disabled rule can
+then fire. For example, with only `p → q` and an empty prior base, the
+prior support set is empty. Inserting `p` requires the full program to
+derive `q`. Filtering to previous first witnesses would also be unsafe
+on pure deletions. If `p → q` and `r → q` both applied and the first was
+the witness, deleting `p` must preserve the derivation via `r`.
+
+The Rust verifier still receives the complete new snapshot. The
+optimization changes neither scope and revision checks nor live
+authorization and has no implication for a change in the rule map.
 
 ## Typed grounding and composition
 
