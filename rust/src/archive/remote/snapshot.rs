@@ -9,7 +9,7 @@ use super::s3::Source;
 use super::store::{Window, within};
 use super::{Generation, PublicationProvenance, RemoteError, RemoteStore};
 use crate::archive::{
-    ArchiveError, ArchivePin, ArchiveReader, Direction,
+    ArchiveError, ArchiveExpectation, ArchivePin, ArchiveReader, Direction,
     InvariantContractError, Symbol,
 };
 use crate::authorization::{Access, PermissionProvider, TrustedRuntime};
@@ -41,16 +41,21 @@ impl RemoteArchive {
         store: &RemoteStore,
         artifact: Artifact,
         lifetime: Window,
+        admission: Option<ArchiveExpectation>,
     ) -> Result<Self, RemoteError> {
         let generation = artifact.id;
         let provenance = artifact.provenance.clone();
         let pin = ArchivePin(artifact.pin);
+        let expected = admission.unwrap_or_else(|| pin.into());
+        if expected.pin != pin {
+            return Err(RemoteError::Integrity);
+        }
         let source = Source::new(store, artifact, lifetime);
         let reader = match &store.definitions {
             Some(cache) => {
-                ArchiveReader::open_cached(source, pin, cache).await
+                ArchiveReader::open_cached(source, expected, cache).await
             },
-            None => ArchiveReader::open_async(source, pin).await,
+            None => ArchiveReader::open_async(source, expected).await,
         }
         .map_err(map_archive)?;
         Ok(Self {

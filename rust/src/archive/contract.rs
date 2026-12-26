@@ -13,6 +13,51 @@ use crate::{Primitive, Reference, SymbolKind};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArchivePin(pub [u8; 32]);
 
+/// Capabilities required independently of the archive and its transport.
+///
+/// These profiles are not ordered by version. For example, a knowledge
+/// archive cannot substitute for an ordinary definitions archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MinimumProfile {
+    /// Original pin-only contract, restricted to legacy kinds of this reader.
+    Legacy,
+    /// Ordinary definitions (GOLC 1/0).
+    Definitions,
+    /// A single instance revision (GOLC 1/1).
+    Revision,
+    /// A consistent instance snapshot (GOLC 1/2).
+    Snapshot,
+    /// Legacy knowledge definitions (GOLC 2/3).
+    Knowledge,
+    /// Requires catalogue replay or a P2-bound instance. Always refused
+    /// until the corresponding reader and checks are available.
+    P2,
+}
+
+/// A trusted host's independently authenticated admission requirements.
+///
+/// Bind both fields to the intended issuer, owner and use site outside
+/// the reader. Never infer the profile from the supplied bytes. A bare
+/// [ArchivePin] preserves the legacy contract only. Hosts requiring a
+/// specific content kind or P2 must supply the complete expectation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchiveExpectation {
+    /// Approved immutable header digest.
+    pub pin: ArchivePin,
+    /// Required capabilities for this operation.
+    pub minimum_profile: MinimumProfile,
+}
+
+impl From<ArchivePin> for ArchiveExpectation {
+    fn from(pin: ArchivePin) -> Self {
+        Self {
+            pin,
+            minimum_profile: MinimumProfile::Legacy,
+        }
+    }
+}
+
 /// Reasons a trusted host cannot open or publish an archive.
 ///
 /// Query methods intentionally use a single unavailable result.
@@ -21,7 +66,7 @@ pub struct ArchivePin(pub [u8; 32]);
 pub enum ArchiveError {
     /// A byte range could not be read.
     Io(io::Error),
-    /// The header or block format revision is unsupported.
+    /// The header, block format or required profile is unsupported.
     Version,
     /// Integrity, bounds, structure, or index validation failed.
     Invalid,

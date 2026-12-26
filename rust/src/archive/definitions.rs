@@ -3,37 +3,38 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use super::{ArchiveError, ArchivePin};
+use super::{ArchiveError, ArchiveExpectation};
 use crate::authorization::{Descriptor, archive as auth};
 
 /// Bounded, process-local decoding cache for one trusted archive namespace.
 ///
-/// Create one per tenant and project. Clones share a single pin. Changing
-/// the pin evicts previous entries. Every use requires exact authenticated
-/// bytes, including on hits. No relationships, contexts, labels computed at
-/// runtime, authorization results or reader lifetimes are cached.
+/// Create one per tenant and project. Clones share a single expectation.
+/// Changing either the pin or the required profile evicts previous entries.
+/// Every use requires exact authenticated bytes, including on hits. No
+/// relationships, contexts, labels computed at runtime, authorization results
+/// or reader lifetimes are cached.
 #[derive(Clone, Default)]
 pub struct DefinitionCache(Arc<Mutex<Option<Generation>>>);
 
 struct Generation {
-    pin: ArchivePin,
+    expected: ArchiveExpectation,
     decoders: Arc<Decoders>,
 }
 
 impl DefinitionCache {
     pub(super) fn select(
         &self,
-        pin: ArchivePin,
+        expected: ArchiveExpectation,
     ) -> Result<Arc<Decoders>, ArchiveError> {
         let mut slot = self.0.lock().map_err(|_| ArchiveError::Invalid)?;
         if let Some(current) = slot.as_ref() &&
-            current.pin == pin
+            current.expected == expected
         {
             return Ok(Arc::clone(&current.decoders));
         }
         let decoders = Arc::new(Decoders::default());
         *slot = Some(Generation {
-            pin,
+            expected,
             decoders: Arc::clone(&decoders),
         });
         Ok(decoders)

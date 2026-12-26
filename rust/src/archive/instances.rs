@@ -13,7 +13,9 @@ use sha2::{Digest, Sha256};
 use super::builder::Writer;
 use super::container::{Content, digest};
 use super::reader::{Index, payload};
-use super::{ArchiveError, ArchivePin, RangeReader, decode, encode};
+use super::{
+    ArchiveError, ArchiveExpectation, ArchivePin, RangeReader, decode, encode,
+};
 use crate::instance::{DefinitionPin, Instance, valid_instance_id};
 
 const MANIFEST: &str = "instance-manifest";
@@ -219,17 +221,18 @@ impl<R: RangeReader> InstanceReader<R> {
     ///
     /// # Errors
     ///
-    /// Rejects definition archives, mismatched pins or scope, corrupt data,
-    /// oversized input and range I/O failures.
+    /// Rejects definition archives, mismatched pins, profiles or scope,
+    /// corrupt data, oversized input and range I/O failures.
     pub async fn open(
         source: R,
-        pin: ArchivePin,
+        expected: impl Into<ArchiveExpectation>,
         scope: &ArchiveScope,
     ) -> Result<Self, ArchiveError> {
         if !scope.valid() || source.length()? > MAX_ARCHIVE as u64 {
             return Err(ArchiveError::Invalid);
         }
-        let (index, content) = Index::open(source, pin, false).await?;
+        let (index, content) =
+            Index::open(source, expected.into(), false).await?;
         if content.definitions() {
             return Err(ArchiveError::Version);
         }

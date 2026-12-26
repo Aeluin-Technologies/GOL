@@ -3,7 +3,7 @@
 use golc_wire::{Block, DeclarationTag, Entry, ScalarTag};
 use sha2::{Digest, Sha256};
 
-use super::{ArchiveError, ArchivePin};
+use super::{ArchiveError, ArchivePin, MinimumProfile};
 use crate::{Primitive, SymbolKind};
 
 pub(super) const HEADER_LEN: usize = 64;
@@ -66,6 +66,17 @@ pub(super) enum Content {
 }
 
 impl Content {
+    pub(super) fn admits(self, required: MinimumProfile) -> bool {
+        match required {
+            MinimumProfile::Legacy => true,
+            MinimumProfile::Definitions => self == Self::Definitions,
+            MinimumProfile::Revision => self == Self::Revision,
+            MinimumProfile::Snapshot => self == Self::Snapshot,
+            MinimumProfile::Knowledge => self == Self::Knowledge,
+            MinimumProfile::P2 => false,
+        }
+    }
+
     pub(super) fn version(self) -> u32 {
         if self == Self::Knowledge {
             KNOWLEDGE
