@@ -20,6 +20,121 @@ pub(crate) fn covers(lo: i64, hi: i64, first: i64, last: i64) -> bool {
     lo <= first && first <= last && last <= hi
 }
 
+/// A strict rank increase is required on every operational dependency.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (source < target),
+))]
+pub(crate) fn precedes(source: usize, target: usize) -> bool {
+    source < target
+}
+
+/// Admission to a half-open interval never computes a time difference.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (start <= instant && instant < end),
+))]
+pub(crate) fn within(start: i64, end: i64, instant: i64) -> bool {
+    start <= instant && instant < end
+}
+
+/// Equal dimensions alone cannot identify a quantity kind.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (same_kind && same_dimension),
+))]
+pub(crate) fn compatible(same_kind: bool, same_dimension: bool) -> bool {
+    same_kind && same_dimension
+}
+
+/// Combine a single dimension axis, rejecting any unrepresentable result.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    ({
+        let value = if divide { a - b } else { a + b };
+        match result {
+            Some(n) => n == value,
+            None => value < -128 || value > 127,
+        }
+    }),
+))]
+pub(crate) fn exponent(a: i8, b: i8, divide: bool) -> Option<i8> {
+    if divide {
+        a.checked_sub(b)
+    } else {
+        a.checked_add(b)
+    }
+}
+
+/// Widen each rational numerator before multiplying.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == a * b,
+))]
+pub(crate) fn product(a: i64, b: i64) -> i128 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(-85070591730234615865843651857942052864 <= a * b <= 85070591730234615865843651857942052864) by (nonlinear_arith)
+            requires -9223372036854775808 <= a <= 9223372036854775808, -9223372036854775808 <= b <= 9223372036854775808;
+    }
+    (a as i128) * (b as i128)
+}
+
+/// Exact numerator over the product denominator after shifting an origin.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (if subtract { a * d - b * c } else { a * d + b * c }),
+))]
+pub(crate) fn shift(a: i64, b: u32, c: i64, d: u32, subtract: bool) -> i128 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(-39614081257132168796771975168 <= a * d <= 39614081257132168796771975168) by (nonlinear_arith)
+            requires -9223372036854775808 <= a <= 9223372036854775808, 0 <= d <= 4294967296;
+        assert(-39614081257132168796771975168 <= b * c <= 39614081257132168796771975168) by (nonlinear_arith)
+            requires -9223372036854775808 <= c <= 9223372036854775808, 0 <= b <= 4294967296;
+    }
+    let x = (a as i128) * (d as i128);
+    let y = (b as i128) * (c as i128);
+    if subtract { x - y } else { x + y }
+}
+
+/// Budget one Cartesian product axis before materializing any tuples.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    match result {
+        Some(n) => n == count * width && n <= limit,
+        None => count * width > limit,
+    },
+))]
+pub(crate) fn bounded_product(
+    count: usize,
+    width: usize,
+    limit: usize,
+) -> Option<usize> {
+    match count.checked_mul(width) {
+        Some(n) if n <= limit => Some(n),
+        _ => None,
+    }
+}
+
+/// Peel the least significant digit of a mixed-radix tuple index.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    match result {
+        Some((outer, inner)) => width > 0 && outer == rank / width && inner == rank % width,
+        None => width == 0,
+    },
+))]
+pub(crate) fn coordinate(rank: usize, width: usize) -> Option<(usize, usize)> {
+    if width == 0 {
+        None
+    } else {
+        Some((rank / width, rank % width))
+    }
+}
 #[cfg(all(test, feature = "authorization"))]
 mod tests {
     use super::{covers, follows};
