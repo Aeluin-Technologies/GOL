@@ -5,7 +5,8 @@ The [scaling protocol](knowledge-scaling.md) ran to completion at
 rustc 1.98.1 (48a229cea 2026-09-01). The source tree matches v0.3.0.
 The single release process produced 384 samples after warmup. Its CSV
 SHA-256 was `17e3522f29b9fe5e7f6dad00a11c8c666df5205c53559dbe34b6b4987ca5cfcd`.
-The original sample file accompanies the experiment outside the repository.
+The [unaltered sample file](v3.1/measurements/gol-baseline.csv) preserves
+paired timings and execution order.
 
 Each row covers 24 repetitions. Times are medians in microseconds. The
 ratio is the median of paired revision time divided by cold recomputation

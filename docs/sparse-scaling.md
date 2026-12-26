@@ -37,7 +37,7 @@ larger dynamic-domain or multimodal workloads in the P2 plan.
 Revision `5595185631ee28f7ae7dcb3dbecff7f143c1664e`, Apple M2, Darwin
 arm64, rustc 1.98.1. The first run completed its CSV but the sandbox
 denied the OS memory counter. This table uses the complete repeat with
-the OS counter, 768 records including refusals. CSV SHA-256
+the OS counter, [768 records including refusals](v3.1/measurements/sparse-paired.csv). CSV SHA-256
 `269264bc162cee9a2f32512e5badd5be87fd04093ad05a0770f104c913872d18`.
 Peak RSS across both paths was 41,517,056 bytes. Other validation jobs were
 active on the host. This is a diagnostic on one machine.
