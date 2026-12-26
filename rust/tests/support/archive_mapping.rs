@@ -1,5 +1,7 @@
 //! Real GOLC, GOLE and both GOLD compilers at the private replay boundary.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use galadril_ontology::archive::{
     MappingEvidence, StaticMapping, compile_archive,
 };
@@ -11,7 +13,27 @@ use galadril_ontology::rules::{
 };
 use sha2::{Digest, Sha256};
 
-use super::{All, Refuse, fixture};
+use super::{
+    All, PermissionCheck, PermissionOutcome, PermissionProvider, Refuse,
+    fixture,
+};
+
+#[derive(Default)]
+struct Revoked {
+    revoked: AtomicBool,
+    denied: AtomicBool,
+}
+
+impl PermissionProvider for Revoked {
+    async fn check(&self, request: PermissionCheck<'_>) -> PermissionOutcome {
+        if self.revoked.load(Ordering::Relaxed) {
+            self.denied.store(true, Ordering::Relaxed);
+            PermissionOutcome::Deny
+        } else {
+            PermissionOutcome::Allow(request.consistency.clone())
+        }
+    }
+}
 
 const BODY: &str = "
     domain D=A|B;
@@ -124,6 +146,27 @@ async fn mapping_replays_every_signed_cut_and_refuses_substitution()
                 .await
                 .is_err()
         );
+        // Revoke only after the program was read. The separate host fence
+        // remains open, so a missing final policy decision would pass.
+        let provider = Revoked::default();
+        attempts.set(0);
+        let outcome = approved
+            .verify(
+                evidence,
+                &facts,
+                &access,
+                &runtime,
+                &provider,
+                &|record| {
+                    if count(record) && attempts.get() == limit - 1 {
+                        provider.revoked.store(true, Ordering::Relaxed);
+                    }
+                    true
+                },
+            )
+            .await;
+        assert!(outcome.is_err());
+        assert!(provider.denied.load(Ordering::Relaxed));
         substitutions(&approved, evidence, &model, &access, &runtime).await?;
     }
     Ok(())
