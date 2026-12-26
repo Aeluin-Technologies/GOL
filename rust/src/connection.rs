@@ -147,40 +147,40 @@ impl Query<'_> {
         engine: &dyn Engine,
         mut authorize: impl FnMut(Stage, (&Self, Atom)) -> Option<Scope>,
     ) -> Result<Answer, Unavailable> {
-        let result = (|| {
-            for label in [self.partition, self.program, self.control] {
-                context.observe(label).ok()?;
-            }
-            context
-                .check_write(
-                    self.sink,
-                    &self.connection.destination,
-                    &self.connection.purpose,
-                )
-                .ok()?;
-            if authorize(Stage::Read, (self, target))? != self.snapshot.scope()
-            {
-                return None;
-            }
-            if !self.dictionary.covers(self.snapshot, target) {
-                return None;
-            }
-            let certificate = engine.derive(self.snapshot).ok()?;
-            let model = verify(self.snapshot, &certificate).ok()?;
-            if authorize(Stage::Release, (self, target))? !=
-                self.snapshot.scope()
-            {
-                return None;
-            }
-            Some(if model.contains(target) {
-                Answer::Derived
-            } else {
-                Answer::Undetermined
-            })
-        })();
-        result.ok_or_else(|| {
-            context.poison();
-            Unavailable
+        context.checked(|context| {
+            let result = (|| {
+                for label in [self.partition, self.program, self.control] {
+                    context.observe(label).ok()?;
+                }
+                context
+                    .check_write(
+                        self.sink,
+                        &self.connection.destination,
+                        &self.connection.purpose,
+                    )
+                    .ok()?;
+                if authorize(Stage::Read, (self, target))? !=
+                    self.snapshot.scope()
+                {
+                    return None;
+                }
+                if !self.dictionary.covers(self.snapshot, target) {
+                    return None;
+                }
+                let certificate = engine.derive(self.snapshot).ok()?;
+                let model = verify(self.snapshot, &certificate).ok()?;
+                if authorize(Stage::Release, (self, target))? !=
+                    self.snapshot.scope()
+                {
+                    return None;
+                }
+                Some(if model.contains(target) {
+                    Answer::Derived
+                } else {
+                    Answer::Undetermined
+                })
+            })();
+            result.ok_or(Unavailable)
         })
     }
 }

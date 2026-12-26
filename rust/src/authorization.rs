@@ -8,6 +8,8 @@
 pub(crate) mod archive;
 
 mod computation;
+#[cfg(feature = "archive")]
+pub(crate) use computation::Attempt;
 mod contract;
 mod decision;
 mod execution;

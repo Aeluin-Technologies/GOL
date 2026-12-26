@@ -156,19 +156,7 @@ impl Operation<'_> {
     }
 }
 
-/// Poison on early return, unwinding or cancellation while a check is pending.
-struct Attempt<'a> {
-    context: &'a mut Computation,
-    complete: bool,
-}
-
-impl Drop for Attempt<'_> {
-    fn drop(&mut self) {
-        if !self.complete {
-            self.context.poison();
-        }
-    }
-}
+use crate::authorization::Attempt;
 
 impl Guard<'_> {
     fn prepare(

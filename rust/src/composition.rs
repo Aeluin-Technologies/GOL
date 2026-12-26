@@ -210,28 +210,26 @@ impl Plan {
         context: &mut Computation,
         authorize: impl FnOnce(&Self, &QualifiedName, &Step) -> bool,
     ) -> Result<(), Unavailable> {
-        let allowed = self.actions().get(action).is_some_and(|step| {
-            context.observe(&step.flow).is_ok() &&
-                context.current_label().is_ok_and(|flow| {
-                    flow.permits_release(&step.destination, &step.purpose)
-                }) &&
-                step.writes.keys().all(|key| {
-                    self.ports().get(key).is_some_and(|port| {
-                        context
-                            .check_write(
-                                &port.flow,
-                                &step.destination,
-                                &step.purpose,
-                            )
-                            .is_ok()
-                    })
-                }) &&
-                authorize(self, action, step)
-        });
-        if !allowed {
-            context.poison();
-            return Err(Unavailable);
-        }
-        Ok(())
+        context.checked(|context| {
+            let allowed = self.actions().get(action).is_some_and(|step| {
+                context.observe(&step.flow).is_ok() &&
+                    context.current_label().is_ok_and(|flow| {
+                        flow.permits_release(&step.destination, &step.purpose)
+                    }) &&
+                    step.writes.keys().all(|key| {
+                        self.ports().get(key).is_some_and(|port| {
+                            context
+                                .check_write(
+                                    &port.flow,
+                                    &step.destination,
+                                    &step.purpose,
+                                )
+                                .is_ok()
+                        })
+                    }) &&
+                    authorize(self, action, step)
+            });
+            allowed.then_some(()).ok_or(Unavailable)
+        })
     }
 }

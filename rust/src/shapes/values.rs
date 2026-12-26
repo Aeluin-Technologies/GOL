@@ -57,16 +57,15 @@ impl Schema {
         bytes: &[u8],
         history: &Requirements,
     ) -> Result<Requirements, Unavailable> {
-        let result = (|| {
-            let mut observed = self.requirements(name).ok()?.join(history);
-            context.observe(&observed.flow).ok()?;
-            self.validate(name, bytes).ok()?;
-            observed.flow.clone_from(context.current_label().ok()?);
-            Some(observed)
-        })();
-        result.ok_or_else(|| {
-            context.poison();
-            Unavailable
+        context.checked(|context| {
+            let result = (|| {
+                let mut observed = self.requirements(name).ok()?.join(history);
+                context.observe(&observed.flow).ok()?;
+                self.validate(name, bytes).ok()?;
+                observed.flow.clone_from(context.current_label().ok()?);
+                Some(observed)
+            })();
+            result.ok_or(Unavailable)
         })
     }
 

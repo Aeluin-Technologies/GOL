@@ -135,7 +135,7 @@ impl Gate<'_> {
         mut authorize: impl FnMut(Stage, &BTreeSet<[u8; 32]>) -> Option<Partition>,
         evaluate: impl FnOnce() -> Result<T, Unavailable>,
     ) -> Result<Reviewed<T>, Unavailable> {
-        let operation = || -> Result<Reviewed<T>, Unavailable> {
+        context.checked(|context| {
             let partition = self.control.partition;
             let mut obligations = BTreeSet::from([self.control.obligation]);
             context
@@ -171,8 +171,7 @@ impl Gate<'_> {
                     .clone(),
                 obligations,
             })
-        };
-        operation().inspect_err(|_| context.poison())
+        })
     }
 
     /// Converts a quantity after observing the coordinate, source unit and
