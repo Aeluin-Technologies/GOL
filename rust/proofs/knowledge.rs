@@ -146,6 +146,7 @@ proof fn no_operational_cycle(
 
 
 struct Rule {
+    id: u16,
     body: ISet<int>,
     head: int,
 }
@@ -654,12 +655,7 @@ proof fn represent(width: Seq<int>, tuple: Seq<int>)
         let n = number(width,tuple);
         assert(0 <= n < cardinal(p) * w) by (nonlinear_arith)
             requires 0 <= q < cardinal(p), 0 <= r < w, n == q * w + r;
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n,w);
-        let a = n/w;
-        let b = n%w;
-        assert(0 <= b < w);
-        assert(a == q && b == r) by (nonlinear_arith)
-            requires 0 <= b < w, 0 <= r < w, n == w * a + b, n == q * w + r;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(n,w,q,r);
         assert(t.push(r) =~= tuple);
     } else {
         assert(tuple =~= Seq::<int>::empty());
@@ -804,41 +800,71 @@ proof fn sink_authority(
     path_obligations(edge,policy,path);
 }
 // Distinguish source alternatives even if their logical clauses coincide.
-struct Support {
-    id: nat,
-    clause: Rule,
-}
-
 struct Ranks {
     depth: spec_fn(int) -> nat,
-    witness: spec_fn(int) -> nat,
+    witness: spec_fn(int) -> u16,
 }
 
-spec fn at_most(x: nat, id: nat, y: nat, other: nat) -> bool {
+spec fn at_most(x: nat, id: u16, y: nat, other: u16) -> bool {
     x < y || (x == y && id <= other)
 }
 
+#[verifier::opaque]
 spec fn canonical(
-    base: ISet<int>, known: ISet<int>, enabled: ISet<Support>, rank: Ranks,
+    base: ISet<int>, known: ISet<int>, enabled: ISet<Rule>, rank: Ranks,
 ) -> bool {
     // All supports have nonempty bodies. The existential premise in
     // the last condition may be taken to be a maximum-depth premise.
     &&& forall |a:int| #[trigger] base.contains(a)
         ==> (rank.depth)(a) == 0 && (rank.witness)(a) == 0
     &&& forall |a:int| #[trigger] known.contains(a) && !base.contains(a)
-        ==> (exists |s:Support| #[trigger] enabled.contains(s)
-            && s.clause.head == a && s.id == (rank.witness)(a)
-            && s.clause.body.subset_of(known)
-            && forall |p:int| #[trigger] s.clause.body.contains(p)
+        ==> (exists |s:Rule| #[trigger] enabled.contains(s)
+            && s.head == a && s.id == (rank.witness)(a)
+            && s.body.subset_of(known)
+            && forall |p:int| #[trigger] s.body.contains(p)
                 ==> (rank.depth)(p) < (rank.depth)(a))
-    &&& forall |s:Support| #[trigger] enabled.contains(s)
-        ==> (exists |p:int| #[trigger] s.clause.body.contains(p)
-            && at_most((rank.depth)(s.clause.head),(rank.witness)(s.clause.head),
+    &&& forall |s:Rule| #[trigger] enabled.contains(s)
+        ==> (exists |p:int| #[trigger] s.body.contains(p)
+            && at_most((rank.depth)(s.head),(rank.witness)(s.head),
                 (rank.depth)(p) + 1,s.id))
 }
 
+proof fn bottom_rank(
+    base:ISet<int>, known:ISet<int>, enabled:ISet<Rule>, rank:Ranks, a:int,
+)
+    requires canonical(base,known,enabled,rank), base.contains(a),
+    ensures (rank.depth)(a) == 0, (rank.witness)(a) == 0,
+{ reveal(canonical); }
+
+proof fn first_support(
+    base:ISet<int>, known:ISet<int>, enabled:ISet<Rule>, rank:Ranks, a:int,
+) -> (s: Rule)
+    requires canonical(base,known,enabled,rank), known.contains(a), !base.contains(a),
+    ensures enabled.contains(s), s.head == a, s.id == (rank.witness)(a),
+        s.body.subset_of(known),
+        forall |p:int| #[trigger] s.body.contains(p) ==> (rank.depth)(p) < (rank.depth)(a),
+{
+    reveal(canonical);
+    choose |s:Rule| #[trigger] enabled.contains(s) && s.head == a
+        && s.id == (rank.witness)(a) && s.body.subset_of(known)
+        && forall |p:int| #[trigger] s.body.contains(p)
+            ==> (rank.depth)(p) < (rank.depth)(a)
+}
+
+proof fn maximal_premise(
+    base:ISet<int>, known:ISet<int>, enabled:ISet<Rule>, rank:Ranks, s:Rule,
+) -> (p: int)
+    requires canonical(base,known,enabled,rank), enabled.contains(s),
+    ensures s.body.contains(p), at_most((rank.depth)(s.head),(rank.witness)(s.head),
+        (rank.depth)(p) + 1,s.id),
+{
+    reveal(canonical);
+    choose |p:int| #[trigger] s.body.contains(p)
+        && at_most((rank.depth)(s.head),(rank.witness)(s.head),(rank.depth)(p) + 1,s.id)
+}
+
 proof fn compare_rank(
-    base: ISet<int>, known: ISet<int>, enabled: ISet<Support>,
+    base: ISet<int>, known: ISet<int>, enabled: ISet<Rule>,
     left: Ranks, right: Ranks, a: int,
 )
     requires canonical(base,known,enabled,left), canonical(base,known,enabled,right),
@@ -846,15 +872,12 @@ proof fn compare_rank(
     ensures at_most((left.depth)(a),(left.witness)(a),(right.depth)(a),(right.witness)(a)),
     decreases (right.depth)(a)
 {
-    if !base.contains(a) {
-        let s = choose |s:Support| #[trigger] enabled.contains(s)
-            && s.clause.head == a && s.id == (right.witness)(a)
-            && s.clause.body.subset_of(known)
-            && forall |p:int| #[trigger] s.clause.body.contains(p)
-                ==> (right.depth)(p) < (right.depth)(a);
-        let p = choose |p:int| #[trigger] s.clause.body.contains(p)
-            && at_most((left.depth)(s.clause.head),(left.witness)(s.clause.head),
-                (left.depth)(p) + 1,s.id);
+    if base.contains(a) {
+        bottom_rank(base,known,enabled,left,a);
+        bottom_rank(base,known,enabled,right,a);
+    } else {
+        let s = first_support(base,known,enabled,right,a);
+        let p = maximal_premise(base,known,enabled,left,s);
         assert(known.contains(p));
         assert((right.depth)(p) < (right.depth)(a));
         compare_rank(base,known,enabled,left,right,p);
@@ -865,7 +888,7 @@ proof fn compare_rank(
 // This is uniqueness among accepted rankings. Byte-level canonicality,
 // identity and extraction of the complete support set are separate checks.
 proof fn unique_rank(
-    base: ISet<int>, known: ISet<int>, enabled: ISet<Support>,
+    base: ISet<int>, known: ISet<int>, enabled: ISet<Rule>,
     left: Ranks, right: Ranks, a: int,
 )
     requires canonical(base,known,enabled,left), canonical(base,known,enabled,right),
@@ -935,5 +958,103 @@ proof fn affine_coordinates(n:int, d:int, a:int, b:int, c:int, e:int)
         by (nonlinear_arith);
     assert((c*(a*n + (b-e)*d) + (e-b)*(d*c)) * d == n*(d*c*a))
         by (nonlinear_arith);
+}
+// Snapshot::new rejects duplicate keys, including identical repetitions.
+// The model lifts each key to its entire record, preserving alternatives.
+spec fn unique_ids(rules: ISet<Rule>) -> bool {
+    forall |a:Rule, b:Rule| #[trigger] rules.contains(a) && #[trigger] rules.contains(b)
+        && a.id == b.id ==> a == b
+}
+
+spec fn keys(records: Set<Rule>) -> Set<u16>
+    decreases records.len()
+{
+    if exists |r:Rule| #[trigger] records.contains(r) {
+        let r = choose |r:Rule| #[trigger] records.contains(r);
+        keys(records.remove(r)).insert(r.id)
+    } else {
+        Set::empty()
+    }
+}
+
+proof fn key_image(records: Set<Rule>, id: u16)
+    ensures keys(records).contains(id) ==
+        (exists |r:Rule| #[trigger] records.contains(r) && r.id == id),
+    decreases records.len()
+{
+    if exists |r:Rule| #[trigger] records.contains(r) {
+        let r = choose |r:Rule| #[trigger] records.contains(r);
+        let rest = records.remove(r);
+        key_image(rest,id);
+        if exists |s:Rule| #[trigger] records.contains(s) && s.id == id {
+            let s = choose |s:Rule| #[trigger] records.contains(s) && s.id == id;
+            if s != r {
+                assert(rest.contains(s));
+                assert(keys(rest).contains(id));
+            }
+        }
+        if keys(rest).contains(id) {
+            let s = choose |s:Rule| #[trigger] rest.contains(s) && s.id == id;
+            assert(records.contains(s));
+            assert(exists |t:Rule| #[trigger] records.contains(t) && t.id == id);
+        }
+    }
+}
+
+proof fn pop_one(rules: ISet<Rule>, queue: Set<Rule>, r: Rule)
+    requires unique_ids(rules), queue.contains(r),
+        forall |s:Rule| #[trigger] queue.contains(s) ==> rules.contains(s),
+    ensures keys(queue.remove(r)) =~= keys(queue).remove(r.id),
+{
+    assert(rules.contains(r));
+    let rest = queue.remove(r);
+    assert forall |id:u16| #[trigger] keys(rest).contains(id) == keys(queue).remove(r.id).contains(id) by {
+        key_image(queue,id);
+        key_image(rest,id);
+        if keys(rest).contains(id) {
+            let s = choose |s:Rule| #[trigger] rest.contains(s) && s.id == id;
+            assert(queue.contains(s));
+            assert(rules.contains(s));
+            assert(s != r);
+            assert(s.id != r.id);
+            assert(keys(queue).contains(id));
+        }
+        if keys(queue).contains(id) && id != r.id {
+            let s = choose |s:Rule| #[trigger] queue.contains(s) && s.id == id;
+            assert(rest.contains(s));
+            assert(keys(rest).contains(id));
+        }
+    }
+}
+
+spec fn enabled_rules(domain: Set<Rule>, known: ISet<int>) -> Set<Rule> {
+    domain.filter(|r: Rule| r.body.subset_of(known))
+}
+
+proof fn alternative_supports(domain: Set<Rule>, known: ISet<int>, a: Rule, b: Rule)
+    requires domain.contains(a), domain.contains(b), a.head == b.head,
+        a.body == b.body, a.id != b.id, a.body.subset_of(known),
+    ensures keys(enabled_rules(domain,known)).contains(a.id),
+        keys(enabled_rules(domain,known)).contains(b.id),
+        keys(enabled_rules(domain,known).remove(a)).contains(b.id),
+{
+    let supports = enabled_rules(domain,known);
+    assert(supports.contains(a));
+    assert(supports.contains(b));
+    assert(supports.remove(a).contains(b));
+    key_image(supports,a.id);
+    key_image(supports,b.id);
+    key_image(supports.remove(a),b.id);
+}
+
+proof fn same_supports(
+    facts:ISet<int>, rules:ISet<Rule>, domain:Set<Rule>, delta: Seq<Rule>, fresh: Seq<Rule>,
+)
+    requires certified(facts,rules,delta), certified(facts,rules,fresh),
+        forall |r:Rule| #[trigger] rules.contains(r) == domain.contains(r),
+    ensures keys(enabled_rules(domain,replay(facts,delta))) =~=
+        keys(enabled_rules(domain,replay(facts,fresh))),
+{
+    edit_equivalence(facts,rules,delta,fresh);
 }
 } // verus!

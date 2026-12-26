@@ -15,6 +15,11 @@ for operation in follows covers precedes within compatible exponent product shif
     fi
 done
 
+if ! grep -Fq 'proof fn alternative_supports(' "$knowledge"; then
+    printf 'Missing proof for distinct named supports of equal clauses\n' >&2
+    exit 1
+fi
+
 verifier="${VERUS_BIN:-verus}"
 required='0.2026.10.04.426d8b0'
 if ! command -v "$verifier" >/dev/null 2>&1; then
