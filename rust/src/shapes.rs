@@ -210,6 +210,18 @@ impl Schema {
             .map(|declaration| &declaration.policy)
     }
 
+    /// Exact materialized fields for a concrete record in this schema.
+    /// Interfaces and non-record layouts cannot be constructed directly.
+    pub(crate) fn record_fields(
+        &self,
+        name: &Name,
+    ) -> Option<&BTreeMap<Name, Name>> {
+        match self.layouts.get(name)? {
+            Layout::Record(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
     /// Includes open declarations without layouts and built-in primitives
     /// without declarations when checking for ambiguous local names.
     pub(crate) fn contains_type_name(&self, name: &str) -> bool {
