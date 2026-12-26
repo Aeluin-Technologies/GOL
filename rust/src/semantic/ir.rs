@@ -45,6 +45,8 @@ pub struct Project {
     pub(super) composition_anchor: Option<SymbolRef>,
     #[cfg(feature = "archive")]
     pub(super) shapes: Option<crate::shapes::Schema>,
+    #[cfg(feature = "archive")]
+    pub(crate) shapes_anchor: Option<SymbolRef>,
     pub(super) modules: BTreeMap<OntologyId, Ontology>,
     pub(super) symbols: BTreeMap<SymbolRef, SymbolId>,
     pub(super) expressions: BTreeMap<QualifiedName, Checked>,

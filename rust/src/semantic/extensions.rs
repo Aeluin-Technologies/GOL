@@ -159,6 +159,7 @@ pub(super) fn check(
             schema.canonical_bytes().map_err(|_| invalid())?,
             &mut budget,
         )?;
+        project.shapes_anchor = Some(item.anchor.clone());
         project.shapes = Some(schema);
     }
     if let Some(item) = plan {

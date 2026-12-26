@@ -200,25 +200,7 @@ pub fn compile_archive(
             &encode(&dependencies)?,
         )?;
     }
-    let content = if project.extensions.is_empty() {
-        Content::Definitions
-    } else {
-        for ((anchor, name), payload) in &project.extensions {
-            let route = crate::authorization::Route::new(
-                anchor.clone(),
-                crate::authorization::Operation::Read,
-            );
-            if contract.descriptor(&route).is_none() {
-                return Err(ArchiveError::Encoding);
-            }
-            writer.add(
-                Kind::Definition,
-                format!("k/{}/{name}", target_key(&route.target)),
-                payload,
-            )?;
-        }
-        Content::Knowledge
-    };
+    let content = writer.knowledge(project, &contract)?;
     let (bytes, pin) = writer.finish(content)?;
     Ok(CompiledArchive {
         bytes,
@@ -228,6 +210,35 @@ pub fn compile_archive(
 }
 
 impl Writer {
+    fn knowledge(
+        &mut self,
+        project: &Project,
+        contract: &crate::authorization::Contract,
+    ) -> Result<Content, ArchiveError> {
+        if project.extensions.is_empty() {
+            return Ok(Content::Definitions);
+        }
+        for ((anchor, name), payload) in &project.extensions {
+            let route = crate::authorization::Route::new(
+                anchor.clone(),
+                crate::authorization::Operation::Read,
+            );
+            let owner = contract
+                .descriptor(&route)
+                .ok_or(ArchiveError::Encoding)?
+                .flow();
+            if !covers_profile(project, anchor, owner) {
+                return Err(ArchiveError::Encoding);
+            }
+            self.add(
+                Kind::Definition,
+                format!("k/{}/{name}", target_key(&route.target)),
+                payload,
+            )?;
+        }
+        Ok(Content::Knowledge)
+    }
+
     fn member(
         &mut self,
         owner: &crate::SymbolRef,
@@ -320,4 +331,26 @@ impl Writer {
         golc_wire::finish_block_buffer(&mut self.builder, block);
         self.index_record(key)
     }
+}
+
+fn covers_profile(
+    project: &Project,
+    anchor: &crate::SymbolRef,
+    owner: &crate::authorization::Flow,
+) -> bool {
+    let types = project.shapes_anchor.as_ref() != Some(anchor) ||
+        project.shapes().is_some_and(|schema| {
+            schema
+                .policies()
+                .chain(schema.floors().map(|(_, guard)| guard))
+                .all(|guard| owner.dominates(&guard.flow))
+        });
+    let effects = project.composition_anchor() != Some(anchor) ||
+        project.composition().is_some_and(|plan| {
+            plan.ports().values().all(|p| owner.dominates(&p.flow)) &&
+                plan.actions()
+                    .values()
+                    .all(|step| owner.dominates(&step.flow))
+        });
+    types && effects
 }
