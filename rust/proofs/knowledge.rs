@@ -300,4 +300,178 @@ proof fn complete(
     }
 }
 
+spec fn closed_cone(rules: ISet<Rule>, cone: ISet<int>) -> bool {
+    forall |r: Rule| #[trigger] rules.contains(r) && !cone.contains(r.head)
+        ==> r.body.disjoint(cone)
+}
+
+// Overdelete even through disabled clauses, because an alternative support
+// may disappear or appear in the same edit. Prove minimality among forward
+// closed supersets, not minimality among sets of actually lost conclusions.
+proof fn invalidate(
+    rules: ISet<Rule>, seed: ISet<int>, fuel: Set<int>,
+) -> (cone: ISet<int>)
+    requires covers_missing(rules,seed,fuel),
+    ensures closed_cone(rules,cone), seed.subset_of(cone),
+        forall |other: ISet<int>| #[trigger] closed_cone(rules,other)
+            && seed.subset_of(other) ==> cone.subset_of(other),
+    decreases fuel.len()
+{
+    if closed_cone(rules,seed) {
+        seed
+    } else {
+        assert(exists |r: Rule| #[trigger] rules.contains(r)
+            && !seed.contains(r.head) && !r.body.disjoint(seed));
+        let r = choose |r: Rule| #[trigger] rules.contains(r)
+            && !seed.contains(r.head) && !r.body.disjoint(seed);
+        assert(fuel.contains(r.head));
+        let rest = fuel.remove(r.head);
+        let next = seed.insert(r.head);
+        assert forall |other: Rule| #[trigger] rules.contains(other)
+            && !next.contains(other.head) implies rest.contains(other.head) by {
+            assert(fuel.contains(other.head));
+        }
+        let result = invalidate(rules,next,rest);
+        assert forall |other: ISet<int>| #[trigger] closed_cone(rules,other)
+            && seed.subset_of(other) implies result.subset_of(other) by {
+            if !other.contains(r.head) {
+                assert(r.body.disjoint(other));
+                assert(r.body.disjoint(seed));
+            }
+            assert(next.subset_of(other));
+        }
+        result
+    }
+}
+
+// Reuse exactly the old first witnesses whose head was neither invalidated
+// nor promoted to a new fact. The prefix stays replayable over the new base.
+proof fn retain(
+    rules: ISet<Rule>, old: ISet<int>, new: ISet<int>,
+    prior: Seq<Rule>, cone: ISet<int>,
+) -> (out: Seq<Rule>)
+    requires valid(old,rules,prior), old.difference(new).subset_of(cone),
+        closed_cone(rules,cone),
+    ensures valid(new,rules,out), out.len() <= prior.len(),
+        replay(new,out) =~= new.union(replay(old,prior).difference(cone)),
+    decreases prior.len()
+{
+    if prior.len() == 0 {
+        assert(new.union(old.difference(cone)) =~= new);
+        Seq::empty()
+    } else {
+        let p = prior.drop_last();
+        let k = retain(rules,old,new,p,cone);
+        let r = prior.last();
+        let before = replay(old,p);
+        let known = replay(new,k);
+        assert(before.insert(r.head) == replay(old,prior));
+        if cone.contains(r.head) || known.contains(r.head) {
+            assert(known =~= new.union(replay(old,prior).difference(cone)));
+            k
+        } else {
+            assert(rules.contains(r));
+            assert(r.body.disjoint(cone));
+            assert(r.body.subset_of(before));
+            assert(r.body.subset_of(known));
+            extend(new,rules,k,r);
+            assert(known.insert(r.head) =~= new.union(replay(old,prior).difference(cone)));
+            k.push(r)
+        }
+    }
+}
+
+// The initial dirty-set cover in Work::resume includes every enabled rule
+// with an absent head. It is enough to seed producers of invalidated heads
+// and direct consumers of newly inserted facts.
+proof fn dirty_cover(
+    old: ISet<int>, new: ISet<int>, rules: ISet<Rule>,
+    prior: Seq<Rule>, cone: ISet<int>, kept: Seq<Rule>, r: Rule,
+)
+    requires certified(old,rules,prior), rules.contains(r),
+        replay(new,kept) =~= new.union(replay(old,prior).difference(cone)),
+        !replay(new,kept).contains(r.head), r.body.subset_of(replay(new,kept)),
+    ensures cone.contains(r.head) || !r.body.disjoint(new.difference(old)),
+{
+    if r.body.disjoint(new.difference(old)) {
+        facts_present(old,prior);
+        assert(r.body.subset_of(replay(old,prior)));
+        assert(replay(old,prior).contains(r.head));
+    }
+}
+
+// Every enabled rule with a missing head must be pending. Redundant
+// obligations can remain on the queue until popped.
+spec fn ready(
+    rules: ISet<Rule>, known: ISet<int>, pending: Set<Rule>,
+) -> bool {
+    (forall |r: Rule| #[trigger] pending.contains(r) ==> rules.contains(r)) &&
+    (forall |r: Rule| #[trigger] rules.contains(r) && r.body.subset_of(known)
+        && !known.contains(r.head) ==> pending.contains(r))
+}
+
+spec fn indexed(rules: ISet<Rule>, index: spec_fn(int) -> Set<Rule>) -> bool {
+    forall |a: int, r: Rule| #[trigger] index(a).contains(r) ==
+        (rules.contains(r) && r.body.contains(a))
+}
+
+// Lexicographic progress under any choice among pending keys. A successful
+// pop consumes a distinct head. Otherwise the pending set strictly shrinks.
+proof fn finish(
+    facts: ISet<int>, rules: ISet<Rule>, trace: Seq<Rule>, fuel: Set<int>,
+    pending: Set<Rule>, index: spec_fn(int) -> Set<Rule>,
+) -> (out: Seq<Rule>)
+    requires valid(facts,rules,trace), covers_missing(rules,replay(facts,trace),fuel),
+        indexed(rules,index), ready(rules,replay(facts,trace),pending),
+    ensures certified(facts,rules,out), out.len() <= trace.len() + fuel.len(),
+    decreases fuel.len(), pending.len()
+{
+    let known = replay(facts,trace);
+    facts_present(facts,trace);
+    if exists |r: Rule| #[trigger] pending.contains(r) {
+        let r = choose |r: Rule| #[trigger] pending.contains(r);
+        let rest = pending.remove(r);
+        assert(rules.contains(r));
+        if r.body.subset_of(known) && !known.contains(r.head) {
+            extend(facts,rules,trace,r);
+            let next = known.insert(r.head);
+            let dirty = rest.union(index(r.head));
+            assert forall |other: Rule| #[trigger] dirty.contains(other)
+                implies rules.contains(other) by {
+                if !rest.contains(other) { assert(index(r.head).contains(other)); }
+            }
+            assert forall |other: Rule| #[trigger] rules.contains(other)
+                && other.body.subset_of(next) && !next.contains(other.head)
+                implies dirty.contains(other) by {
+                if other.body.contains(r.head) {
+                    assert(index(r.head).contains(other));
+                } else {
+                    assert(other.body.subset_of(known));
+                    assert(pending.contains(other));
+                    assert(other != r);
+                }
+            }
+            assert(fuel.contains(r.head));
+            let left = fuel.remove(r.head);
+            assert forall |other: Rule| #[trigger] rules.contains(other)
+                && !next.contains(other.head) implies left.contains(other.head) by {
+                assert(fuel.contains(other.head));
+            }
+            finish(facts,rules,trace.push(r),left,dirty,index)
+        } else {
+            assert forall |other: Rule| #[trigger] rules.contains(other)
+                && other.body.subset_of(known) && !known.contains(other.head)
+                implies rest.contains(other) by {
+                assert(pending.contains(other));
+                assert(other != r);
+            }
+            assert(ready(rules,known,rest));
+            finish(facts,rules,trace,fuel,rest,index)
+        }
+    } else {
+        assert(model(facts,rules,known));
+        trace
+    }
+}
+
 } // verus!
