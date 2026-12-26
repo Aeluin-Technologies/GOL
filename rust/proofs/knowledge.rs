@@ -235,4 +235,69 @@ proof fn edit_equivalence(facts: ISet<int>, rules: ISet<Rule>, delta: Seq<Rule>,
     sound_prefix(facts,rules,fresh,replay(facts,delta));
 }
 
+// A head budget is finite and has one element per distinct head
+// (one head can have many source clauses). Only a new head consumes fuel.
+spec fn covers_missing(rules: ISet<Rule>, known: ISet<int>, fuel: Set<int>) -> bool {
+    forall |r: Rule| #[trigger] rules.contains(r) && !known.contains(r.head)
+        ==> fuel.contains(r.head)
+}
+
+proof fn facts_present(facts: ISet<int>, trace: Seq<Rule>)
+    ensures facts.subset_of(replay(facts,trace)),
+    decreases trace.len()
+{
+    if trace.len() > 0 {
+        facts_present(facts,trace.drop_last());
+    }
+}
+
+proof fn extend(
+    facts: ISet<int>, rules: ISet<Rule>, trace: Seq<Rule>, rule: Rule,
+)
+    requires valid(facts,rules,trace), rules.contains(rule),
+        rule.body.subset_of(replay(facts,trace)),
+        !replay(facts,trace).contains(rule.head),
+    ensures valid(facts,rules,trace.push(rule)),
+        replay(facts,trace.push(rule)) == replay(facts,trace).insert(rule.head),
+{
+    assert(trace.push(rule).drop_last() =~= trace);
+    assert(trace.push(rule).last() == rule);
+}
+
+// Construct a saturated witness from any grounded prefix, including the
+// empty prefix. Disabled or redundant clauses cannot spend fuel.
+proof fn complete(
+    facts: ISet<int>, rules: ISet<Rule>, trace: Seq<Rule>, fuel: Set<int>,
+) -> (out: Seq<Rule>)
+    requires valid(facts,rules,trace), covers_missing(rules,replay(facts,trace),fuel),
+    ensures certified(facts,rules,out), out.len() <= trace.len() + fuel.len(),
+        forall |i:int| 0 <= i < trace.len() ==> #[trigger] out[i] == trace[i], trace.len() <= out.len(),
+    decreases fuel.len()
+{
+    let known = replay(facts,trace);
+    facts_present(facts,trace);
+    if model(facts,rules,known) {
+        trace
+    } else {
+        assert(exists |r: Rule| #[trigger] rules.contains(r)
+            && r.body.subset_of(known) && !known.contains(r.head));
+        let r = choose |r: Rule| #[trigger] rules.contains(r)
+            && r.body.subset_of(known) && !known.contains(r.head);
+        extend(facts,rules,trace,r);
+        assert(fuel.contains(r.head));
+        let rest = fuel.remove(r.head);
+        assert(rest.len() + 1 == fuel.len());
+        assert forall |other: Rule| #[trigger] rules.contains(other)
+            && !known.insert(r.head).contains(other.head)
+            implies rest.contains(other.head) by {
+            assert(fuel.contains(other.head));
+        }
+        let result = complete(facts,rules,trace.push(r),rest);
+        assert forall |i:int| 0 <= i < trace.len() implies #[trigger] result[i] == trace[i] by {
+            assert(result[i] == trace.push(r)[i]);
+        }
+        result
+    }
+}
+
 } // verus!

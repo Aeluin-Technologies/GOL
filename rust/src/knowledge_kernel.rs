@@ -73,6 +73,11 @@ pub(crate) fn exponent(a: i8, b: i8, divide: bool) -> Option<i8> {
     result == a * b,
 ))]
 pub(crate) fn product(a: i64, b: i64) -> i128 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(-85070591730234615865843651857942052864 <= a * b <= 85070591730234615865843651857942052864) by (nonlinear_arith)
+            requires -9223372036854775808 <= a <= 9223372036854775808, -9223372036854775808 <= b <= 9223372036854775808;
+    }
     (a as i128) * (b as i128)
 }
 
@@ -82,6 +87,13 @@ pub(crate) fn product(a: i64, b: i64) -> i128 {
     result == (if subtract { a * d - b * c } else { a * d + b * c }),
 ))]
 pub(crate) fn shift(a: i64, b: u32, c: i64, d: u32, subtract: bool) -> i128 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(-39614081257132168796771975168 <= a * d <= 39614081257132168796771975168) by (nonlinear_arith)
+            requires -9223372036854775808 <= a <= 9223372036854775808, 0 <= d <= 4294967296;
+        assert(-39614081257132168796771975168 <= b * c <= 39614081257132168796771975168) by (nonlinear_arith)
+            requires -9223372036854775808 <= c <= 9223372036854775808, 0 <= b <= 4294967296;
+    }
     let x = (a as i128) * (d as i128);
     let y = (b as i128) * (c as i128);
     if subtract { x - y } else { x + y }
