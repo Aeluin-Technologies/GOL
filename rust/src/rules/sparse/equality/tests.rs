@@ -307,3 +307,39 @@ fn equality_audit_binds_all_raw_occurrences_despite_identical_models() -> Test
     );
     Ok(())
 }
+
+#[test]
+fn equality_audit_both_materialized_fact_vectors_consume_budget() -> Test {
+    let names = (0..110).map(|id| format!("K{id}")).collect::<Vec<_>>();
+    let source = format!(
+        "domain N={}; input E(N,N); input Empty(N); output R(N); rule r: R(?x) :- Empty(?x);",
+        names.join("|")
+    );
+    let program = SparseProgram::compile(&source)?;
+    let policy = Policy::check(
+        &program.schema,
+        &EqualityPlan {
+            positions: &[],
+            ..plan(&program)?
+        },
+        &mut meter(),
+    )?;
+    let mut tuples = Vec::new();
+    for x in &names {
+        for y in &names {
+            tuples.push(program.input("E", &[x, y], Support)?);
+        }
+    }
+    let mut ledger = Ledger::default();
+    for (index, tuple) in tuples.iter().take(12000).enumerate() {
+        let id = u64::try_from(index)?;
+        ledger
+            .originals
+            .insert(id, EqualityEdit::Fact { id, tuple });
+    }
+    assert!(matches!(
+        rewrite::derive(&program, &policy, &ledger, &mut meter()),
+        Err(Error::Limit)
+    ));
+    Ok(())
+}

@@ -28,7 +28,12 @@ pub(super) fn derive(
     meter: &mut Meter<'_>,
 ) -> Result<Candidate, Error> {
     let projection = Projection::new(&program.schema, policy, ledger, meter)?;
-    let facts = projection.facts.keys().cloned().collect::<Vec<_>>();
+    let mut facts = Vec::new();
+    for row in projection.facts.keys() {
+        meter.charge()?;
+        meter.row(row)?;
+        facts.push(row.clone());
+    }
     let rules = projection
         .rules
         .iter()
@@ -168,6 +173,8 @@ impl<'a> Projection<'a> {
                 };
                 self.check_row(tuple, row, policy)?;
             }
+            meter.charge()?;
+            meter.row(row)?;
             facts.push(row.clone());
         }
         for (&id, edit) in &ledger.originals {
