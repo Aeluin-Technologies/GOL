@@ -207,3 +207,39 @@ async fn instance_profile_is_checked_before_manifest_lookup() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn refreshed_pins_cannot_upgrade_a_legacy_header() -> Test {
+    use super::container::{HEADER_LEN, digest};
+    let (mut bytes, _) = fixture(Content::Knowledge)?;
+    for version in [0_u32, 1, 2, 3, u32::MAX] {
+        for kind in [0_u32, 1, 2, 3, 4, u32::MAX] {
+            bytes
+                .get_mut(4..8)
+                .ok_or("missing version")?
+                .copy_from_slice(&version.to_le_bytes());
+            bytes
+                .get_mut(28..32)
+                .ok_or("missing kind")?
+                .copy_from_slice(&kind.to_le_bytes());
+            let pin = ArchivePin(digest(
+                bytes.get(..HEADER_LEN).ok_or("missing header")?,
+            ));
+            let expected = ArchiveExpectation {
+                pin,
+                minimum_profile: MinimumProfile::P2,
+            };
+            assert!(matches!(
+                ArchiveReader::open(HeaderOnly(&bytes), expected),
+                Err(ArchiveError::Version)
+            ));
+            if !matches!((version, kind), (1, 0..=2) | (2, 3)) {
+                assert!(matches!(
+                    ArchiveReader::open(HeaderOnly(&bytes), pin),
+                    Err(ArchiveError::Version)
+                ));
+            }
+        }
+    }
+    Ok(())
+}

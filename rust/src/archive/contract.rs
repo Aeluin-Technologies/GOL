@@ -4,6 +4,7 @@ use std::{fmt, io};
 
 use serde::{Deserialize, Serialize};
 
+use super::MinimumProfile;
 use crate::{Primitive, Reference, SymbolKind};
 
 /// A SHA-256 pin for the immutable GOLC manifest header.
@@ -12,28 +13,6 @@ use crate::{Primitive, Reference, SymbolKind};
 /// untrusted archive bytes provide no provenance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArchivePin(pub [u8; 32]);
-
-/// Capabilities required independently of the archive and its transport.
-///
-/// These profiles are not ordered by version. For example, a knowledge
-/// archive cannot substitute for an ordinary definitions archive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum MinimumProfile {
-    /// Original pin-only contract, restricted to legacy kinds of this reader.
-    Legacy,
-    /// Ordinary definitions (GOLC 1/0).
-    Definitions,
-    /// A single instance revision (GOLC 1/1).
-    Revision,
-    /// A consistent instance snapshot (GOLC 1/2).
-    Snapshot,
-    /// Legacy knowledge definitions (GOLC 2/3).
-    Knowledge,
-    /// Requires catalogue replay or a P2-bound instance. Always refused
-    /// until the corresponding reader and checks are available.
-    P2,
-}
 
 /// A trusted host's independently authenticated admission requirements.
 ///

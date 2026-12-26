@@ -832,10 +832,8 @@ impl<R: RangeReader> Index<R> {
                 .map_err(|_| ArchiveError::Invalid)?,
             source.length()?,
             expected.pin,
+            expected.minimum_profile,
         )?;
-        if !content.admits(expected.minimum_profile) {
-            return Err(ArchiveError::Version);
-        }
         let index = Index {
             root,
             source,

@@ -18,10 +18,12 @@ mod writer;
 
 pub use contract::{
     ArchiveError, ArchiveExpectation, ArchivePin, Direction,
-    InvariantContractError, MinimumProfile, Symbol,
+    InvariantContractError, Symbol,
 };
 pub(crate) use contract::{decode, encode};
 pub use definitions::DefinitionCache;
 pub use reader::{ArchiveReader, LocalFile, RangeReader, RangeRequest};
 #[cfg(feature = "parser")]
 pub use writer::{CompiledArchive, compile_archive};
+
+pub use crate::knowledge_kernel::MinimumProfile;

@@ -66,17 +66,6 @@ pub(super) enum Content {
 }
 
 impl Content {
-    pub(super) fn admits(self, required: MinimumProfile) -> bool {
-        match required {
-            MinimumProfile::Legacy => true,
-            MinimumProfile::Definitions => self == Self::Definitions,
-            MinimumProfile::Revision => self == Self::Revision,
-            MinimumProfile::Snapshot => self == Self::Snapshot,
-            MinimumProfile::Knowledge => self == Self::Knowledge,
-            MinimumProfile::P2 => false,
-        }
-    }
-
     pub(super) fn version(self) -> u32 {
         if self == Self::Knowledge {
             KNOWLEDGE
@@ -94,6 +83,7 @@ pub(super) fn header(
     bytes: &[u8; HEADER_LEN],
     length: u64,
     pin: ArchivePin,
+    required: MinimumProfile,
 ) -> Result<(Pointer, Content), ArchiveError> {
     if digest(bytes) != pin.0 {
         return Err(ArchiveError::Invalid);
@@ -126,7 +116,11 @@ pub(super) fn header(
         3 => Content::Knowledge,
         _ => return Err(ArchiveError::Version),
     };
-    if content.version() != version {
+    if !crate::knowledge_kernel::legacy_profile(
+        version,
+        content as u32,
+        required,
+    ) {
         return Err(ArchiveError::Version);
     }
     let mut sha256 = [0; 32];
