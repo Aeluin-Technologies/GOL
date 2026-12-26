@@ -23,7 +23,10 @@ use crate::{Name, QualifiedName};
 mod product;
 mod transform;
 
-pub use transform::{RecordBatch, RecordTransform};
+pub use transform::{
+    ForeignInvocation, ForeignProposal, RecordBatch, RecordTransform,
+    VerifiedForeign,
+};
 
 const MAX_COLUMNS: usize = 16;
 const MAX_ROWS: usize = 4096;
@@ -101,19 +104,25 @@ impl Contribution {
             *payload =
                 payload.checked_sub(row.value.len()).ok_or(Error::Limit)?;
         }
-        let flow = &self.history.flow;
-        for name in self
-            .history
-            .obligations
-            .iter()
-            .chain(&flow.compartments)
-            .chain(flow.destinations.iter().flatten())
-            .chain(flow.purposes.iter().flatten())
-        {
-            super::charge(name, metadata)?;
-        }
-        Ok(())
+        charge_history(&self.history, metadata)
     }
+}
+
+fn charge_history(
+    history: &Requirements,
+    metadata: &mut usize,
+) -> Result<(), Error> {
+    let flow = &history.flow;
+    for name in history
+        .obligations
+        .iter()
+        .chain(&flow.compartments)
+        .chain(flow.destinations.iter().flatten())
+        .chain(flow.purposes.iter().flatten())
+    {
+        super::charge(name, metadata)?;
+    }
+    Ok(())
 }
 
 /// Exact-time inner join for a read-only installed consumer. Supports
