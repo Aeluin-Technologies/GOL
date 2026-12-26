@@ -6,7 +6,7 @@ use crate::{ModuleVersion, Version};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const KINDS: [(&str, ResultKind); 16] = [
+pub(super) const KINDS: [(&str, ResultKind); 16] = [
     ("Observation", ResultKind::Observation),
     ("Assertion", ResultKind::Assertion),
     ("Deduction", ResultKind::Deduction),
@@ -25,7 +25,10 @@ const KINDS: [(&str, ResultKind); 16] = [
     ("Abstention", ResultKind::Abstention),
 ];
 
-fn body(kind: &str, payload: &str) -> Result<InstanceBody, serde_json::Error> {
+pub(super) fn body(
+    kind: &str,
+    payload: &str,
+) -> Result<InstanceBody, serde_json::Error> {
     serde_json::from_value(serde_json::json!({"fields":{
         "contractModule":"study.port","contractVersion":"1.0.0","contractName":kind,
         "subjectModule":"study.subject","subjectVersion":"1.0.0","subjectName":"Effect",

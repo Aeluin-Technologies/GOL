@@ -14,6 +14,8 @@ mod protected;
 mod records;
 #[cfg(feature = "archive")]
 mod science;
+#[cfg(feature = "archive")]
+mod scientific_read;
 pub use foundation::{
     Event, Identity, Individual, Participation, Quality, Situation,
 };
@@ -33,6 +35,10 @@ pub use protected::{Dependency, Gate, Partition, Reviewed, SecuredHistory};
 pub use records::{ObservationRecord, Revision, UnitDefinition};
 #[cfg(feature = "archive")]
 pub use science::{ResultKind, ScientificContract};
+#[cfg(feature = "archive")]
+pub use scientific_read::{
+    ScientificInput, ScientificRead, ScientificRoot, ScientificTransfer,
+};
 
 /// Returns the canonical source modules shipped with this compiler.
 ///
@@ -79,3 +85,5 @@ pub fn scientific_sources() -> [crate::syntax::Source<'static>; 1] {
 mod nominal_read_view;
 #[cfg(all(test, feature = "archive"))]
 mod scientific_contract;
+#[cfg(all(test, feature = "archive"))]
+mod scientific_read_test;
