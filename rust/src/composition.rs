@@ -15,7 +15,10 @@ use crate::{Name, QualifiedName, Version};
 
 mod analysis;
 mod encoding;
+mod installed;
 mod source;
+
+pub use installed::{InstalledPlan, Route};
 
 /// Failure categories intentionally omit protected names and values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
