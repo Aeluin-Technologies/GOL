@@ -13,10 +13,10 @@ use sha2::{Digest, Sha256};
 
 use crate::deduction::{self, Certificate, Error, Model, RuleId, Snapshot};
 
-const VERSION: &[u8] = b"GOLD\x01";
+const VERSION: &[u8] = b"GOLE\x01";
 const MAX_STEPS: usize = 4096;
 
-/// Maximum encoded byte count for GOLD v1, including the version and binding.
+/// Maximum encoded byte count for GOLE v1, including the version and binding.
 pub const MAX_BYTES: usize = VERSION.len() + 32 + 2 * MAX_STEPS;
 
 /// Extra bindings supplied by the independent snapshot authority.

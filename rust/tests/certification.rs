@@ -32,12 +32,15 @@ fn prove(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
 #[test]
 fn empty_database_has_a_frozen_versioned_commitment() -> TestResult {
     let source = Snapshot::new(scope(1)?, &[], &[])?;
-    let mut expected = b"GOLD\x01".to_vec();
+    let mut expected = b"GOLE\x01".to_vec();
     expected.extend_from_slice(&[
         170, 101, 55, 246, 143, 251, 148, 119, 43, 24, 132, 239, 56, 133, 182,
         7, 211, 51, 25, 139, 174, 63, 121, 27, 18, 239, 140, 104, 80, 206, 85,
         187,
     ]);
+    let mut rule_program = b"GOLD\x01".to_vec();
+    rule_program.extend_from_slice(&pin()?.commitment(&source));
+    assert!(verify(pin()?, &source, &rule_program).is_err());
     assert_eq!(prove(&source)?, expected);
     assert!(verify(pin()?, &source, &expected)?.atoms().is_empty());
     assert!(Pin::new([0; 32], [1; 32], [2; 32]).is_err());

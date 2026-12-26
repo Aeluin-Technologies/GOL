@@ -29,7 +29,7 @@ The transport has a separate version from GOLC. Existing in-memory
 proposal, independently replay it and call `certification::encode` on
 the checked model. No implicit interpretation of older bytes is allowed.
 
-## GOLD v1 binary profile
+## GOLE v1 binary profile
 
 All integers are unsigned big-endian. All digests are 32 octets. This
 profile encodes a complete closure at a single scope. The outer store
@@ -37,7 +37,7 @@ frames each record and limits it to `MAX_BYTES = 8,229` before allocation.
 
 | Byte range | Contents |
 | --- | --- |
-| 0 through 3 | ASCII `GOLD` |
+| 0 through 3 | ASCII `GOLE` |
 | 4 | Version byte 1 |
 | 5 through 36 | SHA-256 snapshot commitment |
 | 37 through the end | Zero to 4,096 two-byte ground rule identifiers |
@@ -63,7 +63,7 @@ For a snapshot with no facts or rules, revision 1, and five digests filled
 respectively with bytes 1, 2, 3, 4 and 5, the complete hex encoding is
 
 ```text
-474f4c4401aa6537f68ffb94772b1884ef3885b607d333198bae3f791b12ef8c6850ce55bb
+474f4c4501aa6537f68ffb94772b1884ef3885b607d333198bae3f791b12ef8c6850ce55bb
 ```
 
 ## Canonicality and independent replay
@@ -143,7 +143,7 @@ A missing positive witness alone never implies a refutation.
   the stored flow and any cache or lookup dependencies in `control`.
   Reauthorize the retained ancestry in the callback at both stages.
   A recovered proof traces logical premises only. The host must account
-  for prior executions and custody independently of the GOLD bytes.
+  for prior executions and custody independently of the GOLE bytes.
 - After an edit, revoke stale publication handles and publish the new
   revision atomically. A withdrawal of permission requires denial and
   cache invalidation. It never authorizes deleting a premise and
