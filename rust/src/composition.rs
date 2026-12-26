@@ -18,7 +18,7 @@ mod encoding;
 mod installed;
 mod source;
 
-pub use installed::{InstalledPlan, Route};
+pub use installed::{InstalledPlan, Route, join};
 
 /// Failure categories intentionally omit protected names and values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -288,7 +288,7 @@ fn include_shape(
     }
 }
 
-fn observe(
+pub(super) fn observe(
     flow: &mut Flow,
     obligations: &mut BTreeSet<QualifiedName>,
     incoming: &Flow,
