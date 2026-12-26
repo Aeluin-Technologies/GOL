@@ -7,9 +7,9 @@ use crate::deduction::{Engine, Reference, Scope, verify};
 use crate::rules::Polarity::{Refute, Support};
 use crate::rules::Program;
 
-type Test = Result<(), Box<dyn std::error::Error>>;
+pub(super) type Test = Result<(), Box<dyn std::error::Error>>;
 
-const PATHS: &str = "
+pub(super) const PATHS: &str = "
     domain Node = A|B|C;
     input Edge(Node, Node);
     output Reach(Node, Node);
@@ -17,7 +17,11 @@ const PATHS: &str = "
     rule step: Reach(?x, ?z) :- Reach(?x, ?y), Edge(?y, ?z);
 ";
 
-fn compare(sparse: &SparseProgram, eager: &Program, facts: &[Tuple]) -> Test {
+pub(super) fn compare(
+    sparse: &SparseProgram,
+    eager: &Program,
+    facts: &[Tuple],
+) -> Test {
     let scope = Scope::new([1; 32], eager.digest()?, 1)?;
     let inputs = facts
         .iter()

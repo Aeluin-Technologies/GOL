@@ -1,0 +1,684 @@
+//! Authorization and exact static-oracle checks for the ephemeral carrier.
+use std::collections::BTreeSet;
+use std::num::NonZeroU32;
+
+use super::super::SparseProgram;
+use super::super::tests::{PATHS, Test, compare};
+use crate::authorization::{Clearance, Computation, Flow};
+use crate::connection::Connection;
+use crate::knowledge::{
+    Dependency, DomainInput, DomainManifest, Gate, ListPosition, ListView,
+    Partition,
+};
+use crate::rules::Polarity::Support;
+use crate::rules::{ProjectedCut, ProjectedFact, ProjectionPlan};
+use crate::{Classification, Ontology, TypeRef};
+fn context() -> Result<Computation, Box<dyn std::error::Error>> {
+    Ok(Computation::from_inputs(
+        Clearance::new(Classification::Restricted),
+        Flow::new(Classification::Public),
+    )?)
+}
+fn fixture(run: impl FnOnce(ProjectedCut<'_>) -> Test) -> Test {
+    let schema = crate::shapes::Schema::compile(
+        "module demo version \"1.0.0\"; refine Key = i64[0..1000] @label(Confidential);",
+    )?;
+    let module = Ontology::new(schema.module().clone());
+    let ty = TypeRef::List {
+        element: Box::new(TypeRef::Named(
+            schema.module().reference("Key".parse()?),
+        )),
+        max_length: NonZeroU32::new(512).ok_or("bound")?,
+    };
+    let view =
+        ListView::check(&schema, &module, &ty, &ty, ListPosition::Read)?;
+    let aliases = BTreeSet::new();
+    let keys = view.observe(
+        &mut context()?,
+        &aliases,
+        view.requirements(),
+        &[b"3", b"1", b"2"],
+    )?;
+    let partition = Partition::new([1; 32], [2; 32])?;
+    let dep = |id| {
+        Dependency::new(partition, [id; 32], view.requirements().flow.clone())
+    };
+    let control = dep(1)?;
+    let dictionary = dep(2)?;
+    let collection = dep(3)?;
+    let gate = Gate {
+        control: &control,
+        sink: &view.requirements().flow,
+        route: &Connection {
+            purpose: "audit".parse()?,
+            destination: "lab".parse()?,
+        },
+    };
+    let manifest = DomainManifest {
+        view: &view,
+        dictionary: &dictionary,
+        inverse: &[b"1", b"2", b"3"],
+    };
+    let input = DomainInput {
+        collection: &collection,
+        keys: &keys,
+        ordinals: &[2, 0, 1],
+    };
+    let facts = [
+        ProjectedFact {
+            predicate: "Edge",
+            keys: &[b"1", b"2"],
+            polarity: Support,
+        },
+        ProjectedFact {
+            predicate: "Edge",
+            keys: &[b"2", b"3"],
+            polarity: Support,
+        },
+    ];
+    let actual = ProjectedCut {
+        gate: &gate,
+        manifest: &manifest,
+        input: &input,
+        facts: &facts,
+        predecessor: None,
+    };
+    run(actual)
+}
+
+#[test]
+fn projected_cut_rejects_relabelled_collection_under_same_manifest() -> Test {
+    fixture(|actual| {
+        let partition = actual.gate.control.partition();
+        let changed =
+            Dependency::new(partition, [4; 32], actual.gate.sink.clone())?;
+        let other = DomainInput {
+            collection: &changed,
+            ..*actual.input
+        };
+        let stale = ProjectedCut {
+            input: &other,
+            ..actual
+        };
+        let program = SparseProgram::compile(PATHS)?;
+        let plan = ProjectionPlan {
+            program: program.digest()?,
+            view: actual.manifest.view,
+            constants: &[],
+            cuts: &[actual],
+        };
+        let mut failed = context()?;
+        assert!(
+            program
+                .audit_projected(
+                    &mut failed,
+                    &plan,
+                    &[stale],
+                    |_, _, _| Some(partition),
+                    &|| false
+                )
+                .is_err()
+        );
+        assert!(failed.current_label().is_err());
+        program.audit_projected(
+            &mut context()?,
+            &plan,
+            &[actual],
+            |_, _, obligations| {
+                assert_eq!(obligations, &[[1; 32], [2; 32], [3; 32]].into());
+                Some(partition)
+            },
+            &|| false,
+        )?;
+        let renewed = ProjectionPlan {
+            cuts: &[stale],
+            ..plan
+        };
+        program.audit_projected(
+            &mut context()?,
+            &renewed,
+            &[stale],
+            |_, _, obligations| {
+                assert_eq!(obligations, &[[1; 32], [2; 32], [4; 32]].into());
+                Some(partition)
+            },
+            &|| false,
+        )?;
+        Ok(())
+    })
+}
+
+fn plan<'a>(
+    program: &SparseProgram,
+    cuts: &'a [ProjectedCut<'a>],
+) -> Result<ProjectionPlan<'a>, crate::rules::Error> {
+    Ok(ProjectionPlan {
+        program: program.digest()?,
+        view: cuts
+            .first()
+            .ok_or(crate::rules::Error::Input)?
+            .manifest
+            .view,
+        constants: &[],
+        cuts,
+    })
+}
+
+#[test]
+fn projected_cut_checks_all_signed_origins_against_static_three_node_oracle()
+-> Test {
+    fixture(|actual| {
+        let template = SparseProgram::compile(PATHS)?;
+        let text = PATHS.replace("A|B|C", "D0|D1|D2");
+        let sparse = SparseProgram::compile(&text)?;
+        let eager = crate::rules::Program::compile(&text)?;
+        let nodes = [(b"1".as_slice(), "D0"), (b"2", "D1"), (b"3", "D2")];
+        let mut edges = Vec::new();
+        for (x, a) in nodes {
+            for (y, b) in nodes {
+                edges.push(([x, y], sparse.input("Edge", &[a, b], Support)?));
+            }
+        }
+        let partition = actual.gate.control.partition();
+        for mask in 0..512u16 {
+            let mut rows = Vec::new();
+            let mut expected = Vec::new();
+            for (i, (keys, tuple)) in edges.iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    rows.push(ProjectedFact {
+                        predicate: "Edge",
+                        keys,
+                        polarity: Support,
+                    });
+                    expected.push(tuple.clone());
+                }
+            }
+            rows.push(ProjectedFact {
+                predicate: "Edge",
+                keys: &[b"3", b"1"],
+                polarity: crate::rules::Polarity::Refute,
+            });
+            expected.push(sparse.input(
+                "Edge",
+                &["D2", "D0"],
+                crate::rules::Polarity::Refute,
+            )?);
+            let cut = ProjectedCut {
+                facts: &rows,
+                ..actual
+            };
+            let mut meter = super::Meter {
+                remaining: super::WORK,
+                bytes: super::LOGICAL_BYTES,
+                cancelled: &|| false,
+            };
+            let mut admission = super::Admission::default();
+            let checked = admission.admit(
+                &mut context()?,
+                &cut,
+                &mut meter,
+                |_, _| Some(partition),
+            )?;
+            let result =
+                template.specialize(&[], &cut, &checked, &mut meter)?;
+            compare(&sparse, &eager, &expected)?;
+            let cold = sparse.solve(&expected, &|| false)?;
+            assert_eq!(cold.rows, result.rows);
+            assert_eq!(cold.supports, result.supports);
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn projected_cut_empty_successor_still_requires_historical_authority() -> Test
+{
+    fixture(|first| {
+        use crate::connection::Stage;
+        let program = SparseProgram::compile(PATHS)?;
+        let previous = first.gate.control.partition();
+        let current = Partition::new([1; 32], [3; 32])?;
+        let view = first.manifest.view;
+        let authority =
+            Dependency::new(current, [4; 32], first.gate.sink.clone())?;
+        let gate = Gate {
+            control: &authority,
+            ..*first.gate
+        };
+        let aliases = BTreeSet::new();
+        let empty =
+            view.observe(&mut context()?, &aliases, view.requirements(), &[])?;
+        let input = DomainInput {
+            collection: &authority,
+            keys: &empty,
+            ordinals: &[],
+        };
+        let manifest = DomainManifest {
+            view,
+            dictionary: &authority,
+            inverse: &[],
+        };
+        let second = ProjectedCut {
+            gate: &gate,
+            manifest: &manifest,
+            input: &input,
+            facts: &[],
+            predecessor: Some(previous),
+        };
+        let chain = [first, second];
+        let expected = plan(&program, &chain)?;
+        let mut ctx = context()?;
+        let mut stages = Vec::new();
+        program.audit_projected(
+            &mut ctx,
+            &expected,
+            &chain,
+            |i, stage, obligations| {
+                if i == 0 {
+                    return Some(previous);
+                }
+                stages.push(stage);
+                assert_eq!(
+                    obligations,
+                    &[[1; 32], [2; 32], [3; 32], [4; 32]].into()
+                );
+                Some(current)
+            },
+            &|| false,
+        )?;
+        assert_eq!(
+            stages,
+            [Stage::Read, Stage::Release, Stage::Read, Stage::Release]
+        );
+        assert_eq!(
+            ctx.current_label()?.classification,
+            Classification::Confidential
+        );
+        for stop in 1..=4 {
+            let mut failed = context()?;
+            let mut calls = 0;
+            assert!(
+                program
+                    .audit_projected(
+                        &mut failed,
+                        &expected,
+                        &chain,
+                        |i, _, _| {
+                            if i == 0 {
+                                return Some(previous);
+                            }
+                            calls += 1;
+                            (calls != stop).then_some(current)
+                        },
+                        &|| false
+                    )
+                    .is_err()
+            );
+            assert!(failed.current_label().is_err());
+            assert_eq!(calls, stop);
+        }
+        for invalid in [
+            ProjectedCut {
+                predecessor: None,
+                ..second
+            },
+            ProjectedCut {
+                predecessor: Some(current),
+                ..second
+            },
+            ProjectedCut {
+                predecessor: Some(previous),
+                ..first
+            },
+            ProjectedCut {
+                facts: first.facts,
+                ..second
+            },
+        ] {
+            let malformed = [first, invalid];
+            assert!(
+                program
+                    .audit_projected(
+                        &mut context()?,
+                        &plan(&program, &malformed)?,
+                        &malformed,
+                        |index, _, _| Some(if index == 0 {
+                            previous
+                        } else {
+                            invalid.gate.control.partition()
+                        }),
+                        &|| false
+                    )
+                    .is_err()
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn projected_cut_checks_constant_membership_and_cancellation() -> Test {
+    fixture(|cut| {
+        let text = format!("{PATHS} rule extra: Reach(?x,A) :- Edge(?x,A);");
+        let program = SparseProgram::compile(&text)?;
+        let partition = cut.gate.control.partition();
+        let cuts = [cut];
+        let mut expected = plan(&program, &cuts)?;
+        let missing = [("A", b"7".as_slice())];
+        for invalid in [
+            [].as_slice(),
+            &missing,
+            &[("X", b"1")],
+            &[("A", b"1"), ("B", b"1")],
+            &[("A", b"1"), ("A", b"3")],
+        ] {
+            expected.constants = invalid;
+            assert!(
+                program
+                    .audit_projected(
+                        &mut context()?,
+                        &expected,
+                        &cuts,
+                        |_, _, _| Some(partition),
+                        &|| false
+                    )
+                    .is_err()
+            );
+        }
+        expected.constants = &[("A", b"1")];
+        let polls = std::cell::Cell::new(0);
+        program.audit_projected(
+            &mut context()?,
+            &expected,
+            &cuts,
+            |_, _, _| Some(partition),
+            &|| {
+                polls.set(polls.get() + 1);
+                false
+            },
+        )?;
+        for stop in 1..=polls.get() {
+            let mut failed = context()?;
+            let count = std::cell::Cell::new(0);
+            assert!(
+                program
+                    .audit_projected(
+                        &mut failed,
+                        &expected,
+                        &cuts,
+                        |_, _, _| Some(partition),
+                        &|| {
+                            count.set(count.get() + 1);
+                            count.get() == stop
+                        }
+                    )
+                    .is_err()
+            );
+            assert!(failed.current_label().is_err());
+        }
+        expected.program = [99; 32];
+        assert!(
+            program
+                .audit_projected(
+                    &mut context()?,
+                    &expected,
+                    &cuts,
+                    |_, _, _| Some(partition),
+                    &|| false
+                )
+                .is_err()
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn projected_cut_selective_at_256_members_refuses_257() -> Test {
+    fixture(|first| {
+        let view = first.manifest.view;
+        let partition = first.gate.control.partition();
+        let program = SparseProgram::compile(PATHS)?;
+        let symbols = (0..257).map(|id| id.to_string()).collect::<Vec<_>>();
+        let aliases = BTreeSet::new();
+        let static_members =
+            (0..256).map(|id| format!("D{id}")).collect::<Vec<_>>();
+        let source = PATHS.replace("A|B|C", &static_members.join("|"));
+        assert!(matches!(
+            crate::rules::Program::compile(&source),
+            Err(crate::rules::Error::Limit)
+        ));
+        let oracle = SparseProgram::compile(&source)?;
+        let facts = [
+            oracle.input("Edge", &["D1", "D2"], Support)?,
+            oracle.input("Edge", &["D2", "D3"], Support)?,
+        ];
+        let cold = oracle.solve(&facts, &|| false)?;
+        assert_eq!((cold.rows.len(), cold.supports.len()), (5, 3));
+        for count in [256, 257] {
+            let inverse = symbols
+                .iter()
+                .map(String::as_bytes)
+                .take(count)
+                .collect::<Vec<_>>();
+            let ordinals = (0..u32::try_from(count)?).collect::<Vec<_>>();
+            let keys = view.observe(
+                &mut context()?,
+                &aliases,
+                view.requirements(),
+                &inverse,
+            )?;
+            let input = DomainInput {
+                keys: &keys,
+                ordinals: &ordinals,
+                ..*first.input
+            };
+            let manifest = DomainManifest {
+                inverse: &inverse,
+                ..*first.manifest
+            };
+            let cut = ProjectedCut {
+                manifest: &manifest,
+                input: &input,
+                ..first
+            };
+            let cuts = [cut];
+            let mut ctx = context()?;
+            let result = program.audit_projected(
+                &mut ctx,
+                &plan(&program, &cuts)?,
+                &cuts,
+                |_, _, _| Some(partition),
+                &|| false,
+            );
+            if count == 257 {
+                assert!(result.is_err());
+                assert!(ctx.current_label().is_err());
+                continue;
+            }
+            result?;
+            let mut meter = super::Meter {
+                remaining: super::WORK,
+                bytes: super::LOGICAL_BYTES,
+                cancelled: &|| false,
+            };
+            let mut admission = super::Admission::default();
+            let review = admission.admit(
+                &mut context()?,
+                &cut,
+                &mut meter,
+                |_, _| Some(partition),
+            )?;
+            let model = program.specialize(&[], &cut, &review, &mut meter)?;
+            assert_eq!(cold.rows, model.rows);
+            assert_eq!(cold.supports, model.supports);
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn projected_cut_reordered_inverse_keeps_constant_and_drops_stale_inputs()
+-> Test {
+    fixture(|first| {
+        let view = first.manifest.view;
+        let previous = first.gate.control.partition();
+        let current = Partition::new([1; 32], [5; 32])?;
+        let authority =
+            Dependency::new(current, [7; 32], first.gate.sink.clone())?;
+        let gate = Gate {
+            control: &authority,
+            ..*first.gate
+        };
+        let aliases = BTreeSet::new();
+        let keys = view.observe(
+            &mut context()?,
+            &aliases,
+            view.requirements(),
+            &[b"3", b"1", b"4"],
+        )?;
+        let input = DomainInput {
+            keys: &keys,
+            collection: &authority,
+            ordinals: &[2, 1, 0],
+        };
+        let manifest = DomainManifest {
+            view,
+            dictionary: &authority,
+            inverse: &[b"4", b"1", b"3"],
+        };
+        let facts = [ProjectedFact {
+            predicate: "Edge",
+            keys: &[b"1", b"4"],
+            polarity: Support,
+        }];
+        let second = ProjectedCut {
+            gate: &gate,
+            input: &input,
+            manifest: &manifest,
+            predecessor: Some(previous),
+            facts: &facts,
+        };
+        let chain = [first, second];
+        let text = format!("{PATHS} rule special: Reach(?x,A) :- Edge(A,?x);");
+        let program = SparseProgram::compile(&text)?;
+        let mut expected = plan(&program, &chain)?;
+        expected.constants = &[("A", b"1")];
+        let decide = |index: usize,
+                      _stage: crate::connection::Stage,
+                      _obligations: &BTreeSet<[u8; 32]>| {
+            Some(if index == 0 { previous } else { current })
+        };
+        program.audit_projected(
+            &mut context()?,
+            &expected,
+            &chain,
+            decide,
+            &|| false,
+        )?;
+        let stale = [
+            first,
+            ProjectedCut {
+                facts: first.facts,
+                ..second
+            },
+        ];
+        let mut stale_plan = plan(&program, &stale)?;
+        stale_plan.constants = expected.constants;
+        assert!(
+            program
+                .audit_projected(
+                    &mut context()?,
+                    &stale_plan,
+                    &stale,
+                    decide,
+                    &|| false
+                )
+                .is_err()
+        );
+        expected.constants = &[("A", b"2")];
+        assert!(
+            program
+                .audit_projected(
+                    &mut context()?,
+                    &expected,
+                    &chain,
+                    decide,
+                    &|| false
+                )
+                .is_err()
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn projected_cut_rejects_duplicate_facts_and_unsupported_templates() -> Test {
+    fixture(|first| {
+        let program = SparseProgram::compile(PATHS)?;
+        let partition = first.gate.control.partition();
+        let duplicates = [
+            ProjectedFact {
+                predicate: "Edge",
+                keys: &[b"1", b"2"],
+                polarity: Support,
+            },
+            ProjectedFact {
+                predicate: "Edge",
+                keys: &[b"1", b"2"],
+                polarity: Support,
+            },
+        ];
+        let unknown = [ProjectedFact {
+            predicate: "Reach",
+            keys: &[b"1", b"2"],
+            polarity: Support,
+        }];
+        let arity = [ProjectedFact {
+            predicate: "Edge",
+            keys: &[b"3"],
+            polarity: Support,
+        }];
+        for facts in [duplicates.as_slice(), &unknown, &arity] {
+            let cuts = [ProjectedCut { facts, ..first }];
+            let mut failed = context()?;
+            assert!(
+                program
+                    .audit_projected(
+                        &mut failed,
+                        &plan(&program, &cuts)?,
+                        &cuts,
+                        |_, _, _| Some(partition),
+                        &|| false
+                    )
+                    .is_err()
+            );
+            assert!(failed.current_label().is_err());
+        }
+        let other =
+            SparseProgram::compile(&format!("{PATHS} domain Other = A;"))?;
+        assert!(
+            other
+                .audit_projected(
+                    &mut context()?,
+                    &plan(&other, &[first])?,
+                    &[first],
+                    |_, _, _| Some(partition),
+                    &|| false
+                )
+                .is_err()
+        );
+        let too_many = vec![first; 257].into_boxed_slice();
+        assert!(
+            program
+                .audit_projected(
+                    &mut context()?,
+                    &plan(&program, &too_many)?,
+                    &too_many,
+                    |_, _, _| Some(partition),
+                    &|| false
+                )
+                .is_err()
+        );
+        Ok(())
+    })
+}

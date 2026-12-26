@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Error, Origin, Polarity, Schema, Tuple, source};
 
 mod checker;
+pub(super) mod dynamic;
 mod index;
 mod join;
 mod maintenance;
