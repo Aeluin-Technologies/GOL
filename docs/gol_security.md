@@ -145,3 +145,28 @@ when default features are disabled. Compiling a `Project` into the
 contract additionally needs the `parser` feature. The static contract is
 kept in memory by the security compiler. For an authenticated local artifact,
 see [GOLC Local Archives](gol_archive.md).
+
+## Static field copies
+
+A deployment can declare exact, untransformed copies in
+`SecurityEnvironment::copies`. Include the ordered declarations and
+encoding identities in the immutable authority revision. For each copy the
+compiler resolves both versioned fields, expands transparent aliases and
+requires equal scalar types and compatible encoding. Distinct enum types
+cannot substitute for one another. Only UTF-8 strings, one-byte booleans
+and exact variant identifiers are supported. Unsupported structures, keys,
+conversions and external transfers are rejected in this profile.
+
+The source read and destination write must be registered. The destination
+must dominate the read and both policy control flows including prerequisite
+reads. The registered internal sink must accept compartment, level, purpose
+and destination restrictions. An undeclared dynamic operation carries no
+static assurance. The host must enforce the actual operation, values, nominal
+variant membership, scope, revision and complete live checks even after
+successful publication. The compiler does not issue effect grants.
+
+Python and JVM conformance probes both invoke the Rust process on
+[shared fixtures](../interop/scalars.tsv). Each row is a codec, hex frame
+(or a dash for zero bytes) and expected exit status. Accepted frames must
+round-trip exactly. The test process has a 1024-byte cap. These scalar
+frames do not alter GOLC v1 or replace schema-aware validation.

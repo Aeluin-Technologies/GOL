@@ -21,6 +21,10 @@ mod cedar;
 #[cfg(feature = "parser")]
 mod compiler;
 #[cfg(feature = "parser")]
+mod copies;
+#[cfg(feature = "parser")]
+pub use copies::{CanonicalScalar, FieldCopy, Scalar};
+#[cfg(feature = "parser")]
 mod environment;
 #[cfg(feature = "parser")]
 mod propagation;
