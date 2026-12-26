@@ -267,3 +267,31 @@ fn repeated_implementations_are_monotone_in_the_static_floor() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn admission_sees_unused_templates_and_separates_resolved_floors() -> TestResult
+{
+    let schema = Schema::compile(
+        r#"module m version "1.0.0";
+      record Unused<T: i64> @requires(unused.read) { value: T; }
+      refine Count = i64[0..100] @requires(counter.read);
+      record Batch { total: Count; }"#,
+    )?;
+    let guard = "unused.read".parse()?;
+    assert_eq!(schema.policies().count(), 3);
+    assert!(
+        schema
+            .policies()
+            .any(|policy| policy.obligations.contains(&guard))
+    );
+    assert_eq!(schema.floors().count(), 5);
+    for (name, floor) in schema.floors() {
+        assert_eq!(schema.requirements(name.as_str())?, floor);
+        assert!(!floor.obligations.contains(&guard));
+    }
+    assert_eq!(
+        schema.requirements("Batch")?.obligations,
+        ["counter.read".parse()?].into()
+    );
+    Ok(())
+}
