@@ -261,11 +261,16 @@ fn nominal_widening_carries_roots_and_blocks_denied_release() -> TestResult {
         expected_roots: 1,
         roots: &roots,
     };
-    let checked =
-        read.observe(&gate, &mut fresh()?, &input, |_, obligations| {
+    let checked = read.observe(
+        &gate,
+        &mut fresh()?,
+        &input,
+        &input,
+        |_, obligations| {
             assert_eq!(obligations, &[[3; 32], [4; 32], [5; 32]].into());
             Some(partition)
-        })?;
+        },
+    )?;
     assert_eq!(checked.label(), &sink);
     let transfer = checked.value();
     assert_eq!(transfer.input().payload.values(), &[b"97"]);
@@ -349,17 +354,113 @@ fn nominal_widening_carries_roots_and_blocks_denied_release() -> TestResult {
     ] {
         let mut failed = fresh()?;
         assert!(
-            read.observe(&gate, &mut failed, &invalid, |_, _| Some(partition))
-                .is_err()
+            read.observe(&gate, &mut failed, &invalid, &invalid, |_, _| Some(
+                partition
+            ))
+            .is_err()
         );
+        assert!(failed.current_label().is_err());
+    }
+    let other_run =
+        Identity::new("research".parse()?, source.key().clone(), "run_2")?;
+    let altered_payload =
+        view.observe(&mut fresh()?, &aliases, view.requirements(), &[b"96"])?;
+    let changed = [ScientificRoot {
+        occurrence: [10; 32],
+        dependency: &prior,
+    }];
+    let rebound = [ScientificRoot {
+        occurrence: [9; 32],
+        dependency: &control,
+    }];
+    for candidate in [
+        ScientificInput {
+            run: &other_run,
+            ..input
+        },
+        ScientificInput {
+            payload: &altered_payload,
+            ..input
+        },
+        ScientificInput {
+            roots: &changed,
+            ..input
+        },
+        ScientificInput {
+            roots: &rebound,
+            ..input
+        },
+        ScientificInput {
+            seal: &control,
+            ..input
+        },
+    ] {
+        let mut failed = fresh()?;
+        let mut stages = Vec::new();
+        assert!(
+            read.observe(
+                &gate,
+                &mut failed,
+                &input,
+                &candidate,
+                |stage, _| {
+                    stages.push(stage);
+                    Some(partition)
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(stages, [Stage::Read]);
+        assert!(failed.current_label().is_err());
+    }
+    let pair = |left, right, first, second| {
+        [
+            ScientificRoot {
+                occurrence: [left; 32],
+                dependency: first,
+            },
+            ScientificRoot {
+                occurrence: [right; 32],
+                dependency: second,
+            },
+        ]
+    };
+    let ordered = pair(9, 10, &prior, &control);
+    let expected = ScientificInput {
+        expected_roots: 2,
+        roots: &ordered,
+        ..input
+    };
+    for wrong in [pair(10, 9, &control, &prior), pair(9, 10, &control, &prior)]
+    {
+        let candidate = ScientificInput {
+            roots: &wrong,
+            ..expected
+        };
+        let mut failed = fresh()?;
+        let mut visited = Vec::new();
+        assert!(
+            read.observe(
+                &gate,
+                &mut failed,
+                &expected,
+                &candidate,
+                |stage, _| {
+                    visited.push(stage);
+                    Some(partition)
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(visited, [Stage::Read]);
         assert!(failed.current_label().is_err());
     }
     let mut revoked = fresh()?;
     assert!(
-        read.observe(&gate, &mut revoked, &input, |stage, _| (stage ==
-            Stage::Read)
-            .then_some(partition))
-            .is_err()
+        read.observe(&gate, &mut revoked, &input, &input, |stage, _| {
+            (stage == Stage::Read).then_some(partition)
+        })
+        .is_err()
     );
     assert!(revoked.current_label().is_err());
     Ok(())

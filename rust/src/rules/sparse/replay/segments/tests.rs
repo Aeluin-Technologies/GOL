@@ -628,3 +628,56 @@ fn copied_witness_and_first_head_require_separate_allowances() -> Test {
     verify(minimum)?;
     Ok(())
 }
+
+#[test]
+fn impossible_segment_counts_stop_before_any_page_work() -> Test {
+    use std::cell::Cell;
+    for role in 0..5 {
+        for count in [0_u32, 3, 65_537, u32::MAX] {
+            let mut f = Vector::a().pack()?;
+            let segment = f.segments.get_mut(role).ok_or(Error::Input)?;
+            segment
+                .bytes
+                .get_mut(40..44)
+                .ok_or(Error::Input)?
+                .copy_from_slice(&count.to_be_bytes());
+            let polls = Cell::new(0);
+            let result = StaticProof::audit_detached(
+                &f.admission(),
+                &f.evidence(),
+                &|| {
+                    polls.set(polls.get() + 1);
+                    true
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(polls.get(), 1, "role {role}, count {count}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn populated_segment_extents_cover_exact_limits_only() {
+    use crate::knowledge_kernel::segment_extent;
+    for (role, cap, lo, hi) in [
+        (1, 16_384, 39, 39),
+        (2, 16_384, 101, 108),
+        (3, 16_384, 7, 14),
+        (4, 16_384, 11, 18),
+        (5, 65_536, 3, 19),
+    ] {
+        for count in [1, cap - 1, cap] {
+            assert!(segment_extent(role, count, count * lo));
+            assert!(segment_extent(role, count, count * hi));
+            assert!(!segment_extent(role, count, count * lo - 1));
+            assert!(!segment_extent(role, count, count * hi + 1));
+        }
+        assert!(!segment_extent(role, 0, 0));
+        assert!(!segment_extent(role, cap + 1, (cap + 1) * lo));
+        assert!(!segment_extent(role, u32::MAX, u32::MAX));
+    }
+    for role in [0, 6, 255] {
+        assert!(!segment_extent(role, 1, 39));
+    }
+}

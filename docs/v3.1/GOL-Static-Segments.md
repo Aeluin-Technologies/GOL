@@ -167,7 +167,11 @@ Each nonempty segment has exactly n logical bytes, at most 8388608.
 
     "GSCS" 01 role:u8 Bn:D ordinal:u16 count:u32 records
 
-The prefix is 44 bytes. Count, role, ordinal, scope and both endpoint keys
+The prefix is 44 bytes. Before hashing any page the reader checks all five
+envelopes. Each populated role must have a valid typed prefix, ordinal zero,
+positive bounded count and a record area between count times the minimum
+and maximum record widths. These checks can only reject. The reader checks
+the header again after authentication. Count, role, ordinal, scope and both endpoint keys
 must match the descriptor. Split the whole segment at 32768-byte boundaries
 using unchanged GOLP v1, even if a record straddles a transport page.
 Its three scope components are exactly tenant:D, revision:D and

@@ -243,6 +243,11 @@ impl ScientificRead<'_> {
     /// release. The control covers the exact route, source and destination
     /// contracts. No result kind becomes a truth value through this operation.
     ///
+    /// The host authenticates expected independently of candidate, including
+    /// its run and ordered roots. Both must reference the same interned
+    /// payload, seal and dependency handles. Reconstructed handles require
+    /// fresh admission. Only the authenticated manifest is returned.
+    ///
     /// # Errors
     ///
     /// Poison on mismatched scope, weak flow, denial, missing or duplicate
@@ -252,30 +257,37 @@ impl ScientificRead<'_> {
         &'a self,
         gate: &Gate<'_>,
         context: &mut Computation,
-        input: &'a ScientificInput<'a>,
+        expected: &'a ScientificInput<'a>,
+        candidate: &ScientificInput<'_>,
         authorize: impl FnMut(Stage, &BTreeSet<[u8; 32]>) -> Option<Partition>,
     ) -> Result<Reviewed<ScientificTransfer<'a>>, Unavailable> {
         context.checked(|context| {
-            if !(1..=4096).contains(&input.roots.len()) {
+            if !(1..=4096).contains(&expected.roots.len()) ||
+                candidate.roots.len() != expected.roots.len()
+            {
                 return Err(Unavailable);
             }
-            let dependencies = std::iter::once(input.seal)
-                .chain(input.roots.iter().map(|root| root.dependency));
+            let dependencies = std::iter::once(expected.seal)
+                .chain(expected.roots.iter().map(|root| root.dependency));
             MetadataBudget::preflight(
                 context,
                 gate.control,
                 dependencies.clone(),
             )?;
-            if !input
+            if !expected
                 .seal
                 .flow
-                .dominates(&input.payload.requirements().flow)
+                .dominates(&expected.payload.requirements().flow)
             {
                 return Err(Unavailable);
             }
             gate.review(context, dependencies, authorize, || {
-                self.check_input(input)?;
-                Ok(ScientificTransfer { read: self, input })
+                self.check_input(expected)?;
+                expected.verify_candidate(candidate)?;
+                Ok(ScientificTransfer {
+                    read: self,
+                    input: expected,
+                })
             })
         })
     }
@@ -298,6 +310,29 @@ impl ScientificRead<'_> {
             if root.occurrence == [0; 32] || !seen.insert(root.occurrence) {
                 return Err(Unavailable);
             }
+        }
+        Ok(())
+    }
+}
+
+impl ScientificInput<'_> {
+    fn verify_candidate(
+        &self,
+        candidate: &ScientificInput<'_>,
+    ) -> Result<(), Unavailable> {
+        if self.run != candidate.run ||
+            self.producer != candidate.producer ||
+            !std::ptr::eq(self.payload, candidate.payload) ||
+            !std::ptr::eq(self.seal, candidate.seal) ||
+            self.expected_roots != candidate.expected_roots ||
+            !self.roots.iter().zip(candidate.roots).all(
+                |(expected, actual)| {
+                    expected.occurrence == actual.occurrence &&
+                        std::ptr::eq(expected.dependency, actual.dependency)
+                },
+            )
+        {
+            return Err(Unavailable);
         }
         Ok(())
     }

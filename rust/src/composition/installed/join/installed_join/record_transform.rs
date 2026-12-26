@@ -267,3 +267,245 @@ fn nested_record_retains_concrete_subtype_tag_and_hidden_guard() -> TestResult
         br#"{"fields":{"alert":true,"reading":{"fields":{"value":41},"type":"Audited"}},"type":"Report"}"#);
     Ok(())
 }
+
+#[test]
+fn foreign_mapping_cannot_swap_same_typed_inputs() -> TestResult {
+    let schema = Schema::compile(&format!(
+        r#"{TYPES}
+        record Report {{ reading: Temperature; alert: Temperature; }}"#
+    ))?;
+    let right = RIGHT.replace("bool", "Temperature");
+    let consumer = JOIN.replace("bool", "Temperature");
+    let installed = install(&schema, &[LEFT, &right, &consumer])?;
+    let join = join()?;
+    let mut inputs = inputs(&join)?;
+    let second = inputs.last_mut().ok_or("column")?;
+    second.shape = "Temperature".parse()?;
+    for row in &mut second.rows {
+        row.value = b"42".to_vec();
+    }
+    let joined = join.evaluate(
+        &installed,
+        &schema,
+        &inputs,
+        &mut context()?,
+        |_, _, _, _| true,
+    )?;
+    let approved = report()?;
+    let mut substituted = approved.clone();
+    let [first, second] = substituted.fields.as_mut_slice() else {
+        return Err("map".into());
+    };
+    std::mem::swap(&mut first.1, &mut second.1);
+    let candidate = proposal(&substituted, &joined, &schema)?;
+    let history = Requirements::default();
+    let owner = invocation(&approved, &joined, &history);
+    assert!(
+        owner
+            .verify(candidate, &schema, &mut context()?, |_, _, _| true)
+            .is_err()
+    );
+    for column in &mut inputs {
+        column.rows.clear();
+        column.count = 0;
+    }
+    let empty = join.evaluate(
+        &installed,
+        &schema,
+        &inputs,
+        &mut context()?,
+        |_, _, _, _| true,
+    )?;
+    let owner = invocation(&approved, &empty, &history);
+    let candidate = proposal(&substituted, &empty, &schema)?;
+    assert!(
+        owner
+            .verify(candidate, &schema, &mut context()?, |_, _, _| true)
+            .is_err()
+    );
+    Ok(())
+}
+
+fn invocation<'a>(
+    approved: &'a RecordTransform,
+    joined: &'a Joined<'a>,
+    history: &'a Requirements,
+) -> ForeignInvocation<'a> {
+    ForeignInvocation {
+        approved,
+        joined,
+        implementation: [1; 32],
+        invocation: [2; 32],
+        history,
+    }
+}
+
+fn proposal(
+    transform: &RecordTransform,
+    joined: &Joined<'_>,
+    schema: &Schema,
+) -> Result<ForeignProposal, Box<dyn std::error::Error>> {
+    let batch =
+        transform.apply(joined, schema, &mut context()?, |_, _, _| true)?;
+    Ok(ForeignProposal {
+        transform: transform.clone(),
+        implementation: [1; 32],
+        invocation: [2; 32],
+        records: batch.records().map(|(record, _)| record.to_vec()).collect(),
+        origins: batch
+            .records()
+            .map(|(_, rows)| rows.iter().map(|row| row.id).collect())
+            .collect(),
+    })
+}
+
+#[test]
+fn foreign_owner_checks_occurrences_history_and_both_decisions() -> TestResult
+{
+    let schema = report_schema()?;
+    let installed = install(&schema, &[LEFT, RIGHT, JOIN])?;
+    let join = join()?;
+    let inputs = inputs(&join)?;
+    let joined = join.evaluate(
+        &installed,
+        &schema,
+        &inputs,
+        &mut context()?,
+        |_, _, _, _| true,
+    )?;
+    let approved = report()?;
+    let mut history = Requirements::default();
+    let guard: QualifiedName = "foreign.control".parse()?;
+    history.obligations.insert(guard.clone());
+    let owner = invocation(&approved, &joined, &history);
+    let mut candidate = proposal(&approved, &joined, &schema)?;
+    candidate.transform.fields.reverse();
+    let mut calls = 0;
+    let verified = owner.verify(
+        candidate.clone(),
+        &schema,
+        &mut context()?,
+        |_, _, required| {
+            calls += 1;
+            required.obligations.contains(&guard)
+        },
+    )?;
+    assert_eq!(calls, 2);
+    assert_eq!(verified.invocation().implementation, [1; 32]);
+    assert!(verified.batch().requirements().obligations.contains(&guard));
+    assert_eq!(verified.batch().records().len(), 9);
+    for case in 0..11 {
+        let mut changed = candidate.clone();
+        let mut calls = 0;
+        match case {
+            0 => changed.origins.reverse(),
+            1 => changed.origins.first_mut().ok_or("tuple")?.clear(),
+            2 => changed.implementation = [3; 32],
+            3 => changed.invocation = [3; 32],
+            4 => changed.transform.obligation = "other.guard".parse()?,
+            5 => changed
+                .records
+                .first_mut()
+                .ok_or("record")?
+                .resize(MAX_PAYLOAD_BYTES, 0),
+            6 => {
+                changed.records.pop();
+            },
+            7 => *changed.records.first_mut().ok_or("record")? =
+                br#"{"fields":{"alert":true,"reading":42},"type":"Report"}"#
+                    .to_vec(),
+            8 => changed.transform.installation = "lab.other".parse()?,
+            9 => {
+                let field =
+                    changed.transform.fields.first().ok_or("field")?.clone();
+                *changed.transform.fields.last_mut().ok_or("field")? = field;
+            },
+            _ => {},
+        }
+        let mut ctx = context()?;
+        let result = owner.verify(changed, &schema, &mut ctx, |_, _, _| {
+            calls += 1;
+            case != 10 || calls == 1
+        });
+        assert!(result.is_err(), "case {case}");
+        assert!(ctx.current_label().is_err());
+        assert_eq!(
+            calls,
+            match case {
+                0 | 7 => 1,
+                10 => 2,
+                _ => 0,
+            }
+        );
+    }
+    history.flow.purposes = Some(BTreeSet::new());
+    let blocked = invocation(&approved, &joined, &history);
+    assert!(
+        blocked
+            .verify(candidate, &schema, &mut context()?, |_, _, _| true)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn foreign_empty_snapshot_needs_fresh_cut_and_manifest_authority() -> TestResult
+{
+    let schema = report_schema()?;
+    let installed = install(&schema, &[LEFT, RIGHT, JOIN])?;
+    let approved = report()?;
+    let original = join()?;
+    let empty = |contract: &InnerJoin| -> Result<Vec<Contribution>, Box<dyn std::error::Error>> {
+        let mut columns = inputs(contract)?;
+        for column in &mut columns { column.rows.clear(); column.count = 0; }
+        Ok(columns)
+    };
+    let old = empty(&original)?;
+    let prior = original.evaluate(
+        &installed,
+        &schema,
+        &old,
+        &mut context()?,
+        |_, _, _, _| true,
+    )?;
+    let mut candidate = proposal(&approved, &prior, &schema)?;
+    let mut current = original.clone();
+    current.cut = Cut::at(RecordedAt(19));
+    let now = empty(&current)?;
+    let joined = current.evaluate(
+        &installed,
+        &schema,
+        &now,
+        &mut context()?,
+        |_, _, _, _| true,
+    )?;
+    let history = Requirements::default();
+    let mut owner = invocation(&approved, &joined, &history);
+    owner.invocation = [4; 32];
+    assert!(
+        owner
+            .verify(candidate.clone(), &schema, &mut context()?, |_, _, _| {
+                true
+            })
+            .is_err()
+    );
+    candidate.invocation = owner.invocation;
+    let mut calls = 0;
+    let denied = owner.verify(
+        candidate.clone(),
+        &schema,
+        &mut context()?,
+        |bound, _, _| {
+            calls += 1;
+            bound.joined.binding().0.cut == original.cut
+        },
+    );
+    assert!(denied.is_err());
+    assert_eq!(calls, 1);
+    let fresh =
+        owner.verify(candidate, &schema, &mut context()?, |bound, _, _| {
+            bound.joined.binding().0.cut == current.cut
+        })?;
+    assert_eq!(fresh.batch().records().len(), 0);
+    Ok(())
+}

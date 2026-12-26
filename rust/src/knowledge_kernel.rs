@@ -3,6 +3,34 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+/// Bound the payload of a populated detached GSCS v1 role before hashing.
+/// An empty stream has no header. The caller checks that case separately.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (count > 0 && match role {
+        1 => count <= 16384 && bytes == 39 * count,
+        2 => count <= 16384 && 101 * count <= bytes <= 108 * count,
+        3 => count <= 16384 && 7 * count <= bytes <= 14 * count,
+        4 => count <= 16384 && 11 * count <= bytes <= 18 * count,
+        5 => count <= 65536 && 3 * count <= bytes <= 19 * count,
+        _ => false,
+    }),
+))]
+pub(crate) fn segment_extent(role: u8, count: u32, bytes: u32) -> bool {
+    if count == 0 || count > 65_536 || (role != 5 && count > 16_384) {
+        return false;
+    }
+    match role {
+        1 => bytes == 39 * count,
+        2 => 101 * count <= bytes && bytes <= 108 * count,
+        3 => 7 * count <= bytes && bytes <= 14 * count,
+        4 => 11 * count <= bytes && bytes <= 18 * count,
+        5 => 3 * count <= bytes && bytes <= 19 * count,
+        _ => false,
+    }
+}
+
 /// Capabilities required independently of the archive and its transport.
 ///
 /// These profiles are not ordered by version. For example, a knowledge

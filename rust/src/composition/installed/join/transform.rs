@@ -8,6 +8,9 @@ use super::{
 };
 use crate::composition::source;
 
+mod foreign;
+pub use foreign::{ForeignInvocation, ForeignProposal, VerifiedForeign};
+
 /// A complete field renaming and record construction. Every product column
 /// and every target field must occur exactly once. No payload conversion,
 /// effect, optional member, external implementation or implicit import.

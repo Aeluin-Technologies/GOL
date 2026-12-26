@@ -8,6 +8,21 @@ mod kernel;
 
 fn main() {}
 
+/// Every populated role fits the maximum occurrence stream and its 54
+/// pages plus one partial page for the header. Empty streams bypass this
+/// decision and must have neither a header nor a manifest.
+#[verus_verify]
+fn segment_admission(role: u8, count: u32, bytes: u32) {
+    let fits = kernel::segment_extent(role, count, bytes);
+    proof! {
+        assert(fits ==> 1 <= role <= 5 && 0 < count <= 65536);
+        assert(fits && role != 5 ==> count <= 16384);
+        assert(fits ==> 3 * count <= bytes <= 1769472);
+        assert(fits ==> bytes + 44 <= 55 * 32768);
+        assert(fits && role == 1 ==> bytes == count * 39);
+    }
+}
+
 /// Legacy admission is partitioned by exact kind. Neither a refreshed
 /// pin nor a warm decode can supply a missing P2 capability. This scalar
 /// check relies on the reader supplying the host's actual requirement.
