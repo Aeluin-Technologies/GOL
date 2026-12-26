@@ -25,6 +25,8 @@ fn plan(program: &SparseProgram) -> Result<EqualityPlan<'static>, Error> {
     Ok(EqualityPlan {
         program: program.digest()?,
         domain: "N",
+        members: &[("A", b"A"), ("B", b"B"), ("C", b"C")],
+        occurrences: &[],
         positions: &[("P", 0), ("Q", 0)],
         batches: &[&[]],
     })
@@ -111,6 +113,7 @@ fn equality_audit_replays_identical_body_positions_and_parallel_splits() -> Test
     program.check_history(
         &EqualityPlan {
             batches: &batches,
+            occurrences: &[(1, b"A"), (2, b"B"), (4, b"C"), (9, b"D")],
             ..plan(&program)?
         },
         &mut cost,
@@ -242,6 +245,7 @@ fn equality_audit_all_cancellation_points_refuse() -> Test {
     let program = SparseProgram::compile(SOURCE)?;
     let fact = program.input("P", &["A"], Support)?;
     let history = EqualityPlan {
+        occurrences: &[(1, b"A"), (2, b"B")],
         batches: &[
             &[
                 EqualityEdit::Fact {
@@ -341,5 +345,33 @@ fn equality_audit_both_materialized_fact_vectors_consume_budget() -> Test {
         rewrite::derive(&program, &policy, &ledger, &mut meter()),
         Err(Error::Limit)
     ));
+    Ok(())
+}
+
+#[test]
+fn equality_audit_refuses_independent_key_permutations() -> Test {
+    let program = SparseProgram::compile(SOURCE)?;
+    let edits = [edge(9), edge(1)];
+    for swap_members in [true, false] {
+        for swap_ids in [true, false] {
+            let (a, b) = if swap_members {
+                (b"B", b"A")
+            } else {
+                (b"A", b"B")
+            };
+            let (first, last) =
+                if swap_ids { (b"Z", b"A") } else { (b"A", b"Z") };
+            let input = EqualityPlan {
+                members: &[("A", a), ("B", b), ("C", b"C")],
+                occurrences: &[(1, first), (9, last)],
+                batches: &[&edits],
+                ..plan(&program)?
+            };
+            assert_eq!(
+                program.check_history(&input, &mut meter()).is_ok(),
+                !swap_members && !swap_ids
+            );
+        }
+    }
     Ok(())
 }

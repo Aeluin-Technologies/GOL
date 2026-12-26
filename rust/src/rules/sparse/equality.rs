@@ -49,6 +49,13 @@ pub struct EqualityPlan<'a> {
     pub program: [u8; 32],
     /// The only nominal domain eligible for substitution.
     pub domain: &'a str,
+    /// Local member names paired with independently authenticated scoped
+    /// canonical keys, sorted strictly by both columns. The host supplies
+    /// order-preserving key bytes, never digests or traversal IDs.
+    pub members: &'a [(&'a str, &'a [u8])],
+    /// Local IDs paired with complete occurrence keys in both orders.
+    /// Include every original assertion, even if subsequently withdrawn.
+    pub occurrences: &'a [(u64, &'a [u8])],
     /// Explicit (relation, zero-based argument) permissions for both signs.
     /// Keep operational keys, role identities and policy inputs exact.
     pub positions: &'a [(&'a str, usize)],
@@ -104,12 +111,10 @@ impl SparseProgram {
             return Err(Error::Scope);
         }
         let policy = Policy::check(&self.schema, plan, meter)?;
+        plan.check_order(&policy, meter)?;
         let mut ledger = Ledger::default();
-        let mut available = ROWS;
         for (index, batch) in plan.batches.iter().enumerate() {
             meter.charge()?;
-            available =
-                available.checked_sub(batch.len()).ok_or(Error::Limit)?;
             ledger.apply(self, &policy, batch, meter)?;
             ledger.verify_history(
                 plan.batches.get(..=index).ok_or(Error::Fidelity)?,
@@ -279,4 +284,57 @@ impl<'a> Ledger<'a> {
     fn active(&self, id: u64) -> bool {
         !self.retired.contains(&id)
     }
+}
+
+impl EqualityPlan<'_> {
+    fn check_order(
+        &self,
+        policy: &Policy<'_>,
+        meter: &mut Meter<'_>,
+    ) -> Result<(), Error> {
+        check_mapping(
+            policy.members.iter().map(String::as_str),
+            self.members,
+            meter,
+        )?;
+        let mut ids = BTreeSet::new();
+        let mut available = ROWS;
+        for batch in self.batches {
+            meter.charge()?;
+            available =
+                available.checked_sub(batch.len()).ok_or(Error::Limit)?;
+            meter.reserve(0, batch.len(), 128)?;
+            for edit in *batch {
+                meter.charge()?;
+                if let EqualityEdit::Fact { id, .. } |
+                EqualityEdit::Edge { id, .. } = edit
+                {
+                    ids.insert(*id);
+                }
+            }
+        }
+        check_mapping(ids.into_iter(), self.occurrences, meter)
+    }
+}
+
+/// The local column is compared to the exact sorted set. A strictly
+/// increasing canonical column therefore preserves every local comparison.
+fn check_mapping<T: Eq>(
+    local: impl ExactSizeIterator<Item = T>,
+    pairs: &[(T, &[u8])],
+    meter: &mut Meter<'_>,
+) -> Result<(), Error> {
+    if local.len() != pairs.len() {
+        return Err(Error::Scope);
+    }
+    let mut previous: &[u8] = &[];
+    for (expected, (id, key)) in local.zip(pairs) {
+        meter.charge()?;
+        meter.reserve(0, key.len(), 1)?;
+        if *id != expected || *key <= previous {
+            return Err(Error::Scope);
+        }
+        previous = key;
+    }
+    Ok(())
 }

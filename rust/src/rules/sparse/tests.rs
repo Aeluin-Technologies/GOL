@@ -637,6 +637,8 @@ fn equality_audit_checks_raw_history_before_rewrite_and_after_replay() -> Test
     let plan = EqualityPlan {
         program: program.digest()?,
         domain: "N",
+        members: &[("A", b"A"), ("B", b"B"), ("C", b"C")],
+        occurrences: &[(1, b"A"), (2, b"B"), (3, b"C"), (4, b"D")],
         positions: &[("P", 0), ("Q", 0)],
         batches: &[
             &[EqualityEdit::Fact {
