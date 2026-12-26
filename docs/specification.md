@@ -34,3 +34,14 @@ revision are independent. Changing a wire tag, security interpretation or
 accepted grammar requires compatibility fixtures and a migration note.
 Incompatible binary changes require a new format revision. Reject unknown
 versions and retain original source and generation pins when reading history.
+
+## 0.2 additions
+
+The [product flow model](proof-model.md) adds a policy comparison meet.
+Only join may combine data and control observations. The new
+[copy declarations](gol_security.md#static-field-copies) are optional
+compilation inputs and require a new deployment revision when used.
+The [GOLP manifest](provenance-pages.md) is a separate authenticated-host
+transport. Consumers must deploy readers and durable storage before
+issuing detached evidence. GOLC v1, its trusted pin and existing grammar
+are unchanged. No deduction engine is part of this milestone.
