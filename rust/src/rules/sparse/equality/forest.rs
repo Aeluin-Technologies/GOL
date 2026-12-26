@@ -131,11 +131,14 @@ impl<'a> Forest<'a> {
             }
             let a = self.root(left)?;
             let b = self.root(right)?;
+            if !crate::knowledge_kernel::equality_edge(
+                polarity == Polarity::Support,
+                a == b,
+            ) {
+                return Err(Error::Fidelity);
+            }
             match polarity {
                 Polarity::Support => {
-                    if a != b {
-                        return Err(Error::Fidelity);
-                    }
                     edges.extend([(left, right, id), (right, left, id)]);
                 },
                 Polarity::Refute => {
