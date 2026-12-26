@@ -17,6 +17,8 @@ mod protected;
 #[cfg(feature = "archive")]
 mod records;
 #[cfg(feature = "archive")]
+mod science;
+#[cfg(feature = "archive")]
 pub use domain::{DomainCode, DomainInput, DomainManifest, FiniteDomain};
 pub use foundation::{
     Event, Identity, Individual, Participation, Quality, Situation,
@@ -40,6 +42,23 @@ pub use nominal::{ListPosition, ListView, ObservedList};
 pub use protected::{Dependency, Gate, Partition, Reviewed, SecuredHistory};
 #[cfg(feature = "archive")]
 pub use records::{ObservationRecord, Revision, UnitDefinition};
+#[cfg(feature = "archive")]
+pub use science::{
+    ResultKind, ScientificContract, ScientificInput, ScientificRead,
+    ScientificRoot, ScientificTransfer,
+};
+
+/// Opt-in scientific contract declarations, separate from the four v1
+/// modules. Authenticate these exact bytes with the admitted definition.
+/// Importing the vocabulary enables no archive or inference capability.
+#[cfg(feature = "parser")]
+#[must_use]
+pub fn scientific_sources() -> [crate::syntax::Source<'static>; 1] {
+    [crate::syntax::Source {
+        name: "std/science.gol",
+        text: include_str!("knowledge/standard/science.gol"),
+    }]
+}
 
 /// Returns the canonical source modules shipped with this compiler.
 ///
@@ -78,3 +97,6 @@ mod finite_domain;
 
 #[cfg(all(test, feature = "archive"))]
 mod tick_oracle;
+
+#[cfg(all(test, feature = "archive"))]
+mod scientific_contract;

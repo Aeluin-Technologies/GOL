@@ -159,15 +159,8 @@ impl Gate<'_> {
         authorize: impl FnMut(Stage, &BTreeSet<[u8; 32]>) -> Option<Partition>,
     ) -> Result<Reviewed<FiniteDomain<'a>>, Unavailable> {
         context.checked(|context| {
-            let mut budget = MetadataBudget::new();
-            for flow in [
-                context.current_label().map_err(|_| Unavailable)?,
-                &self.control.flow,
-                &manifest.dictionary.flow,
-                &input.collection.flow,
-            ] {
-                budget.flow(flow).map_err(|_| Unavailable)?;
-            }
+            let dependencies = [manifest.dictionary, input.collection];
+            MetadataBudget::preflight(context, self.control, dependencies)?;
             if !input
                 .collection
                 .flow
@@ -175,12 +168,9 @@ impl Gate<'_> {
             {
                 return Err(Unavailable);
             }
-            self.review(
-                context,
-                [manifest.dictionary, input.collection],
-                authorize,
-                || FiniteDomain::check(manifest, input),
-            )
+            self.review(context, dependencies, authorize, || {
+                FiniteDomain::check(manifest, input)
+            })
         })
     }
 }

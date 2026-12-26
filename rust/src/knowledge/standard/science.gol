@@ -1,0 +1,21 @@
+ontology gol.science version "1.0.0" {
+    enum ResultKind {
+        Observation, Assertion, Deduction, Association, Probability,
+        IdentityHypothesis, RelationHypothesis, Decision, Prediction,
+        Mechanism, Intervention, Identification, Bound, Estimate,
+        Simulation, Abstention
+    }
+
+    entity ResultContract {
+        key contractModule: String;
+        key contractVersion: String;
+        key contractName: String;
+        field subjectModule: String;
+        field subjectVersion: String;
+        field subjectName: String;
+        field payloadModule: String;
+        field payloadVersion: String;
+        field payloadName: String;
+        field kind: ResultKind;
+    }
+}

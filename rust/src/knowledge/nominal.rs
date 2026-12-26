@@ -17,7 +17,26 @@ const MAX_NAME_BYTES: usize = 128;
 pub(super) struct MetadataBudget(usize);
 
 impl MetadataBudget {
-    pub(super) fn new() -> Self {
+    /// Account for every incoming flow before any join or clone. Call
+    /// inside a checked computation after bounding the dependency count.
+    pub(super) fn preflight<'a>(
+        context: &crate::authorization::Computation,
+        control: &super::Dependency,
+        dependencies: impl IntoIterator<Item = &'a super::Dependency>,
+    ) -> Result<(), super::Unavailable> {
+        use super::Unavailable;
+        let mut budget = Self::new();
+        let current = context.current_label().map_err(|_| Unavailable)?;
+        for flow in [current, &control.flow]
+            .into_iter()
+            .chain(dependencies.into_iter().map(|d| &d.flow))
+        {
+            budget.flow(flow).map_err(|_| Unavailable)?;
+        }
+        Ok(())
+    }
+
+    fn new() -> Self {
         Self(MAX_POLICY_NAMES)
     }
 
@@ -35,7 +54,7 @@ impl MetadataBudget {
         Ok(())
     }
 
-    pub(super) fn flow(&mut self, flow: &Flow) -> Result<(), Error> {
+    fn flow(&mut self, flow: &Flow) -> Result<(), Error> {
         self.charge(&flow.compartments)?;
         for names in flow.destinations.iter().chain(&flow.purposes) {
             self.charge(names)?;
@@ -160,6 +179,12 @@ impl<'a> ListView<'a> {
     #[must_use]
     pub const fn element(&self) -> &SymbolRef {
         self.source.element
+    }
+
+    /// Pinned ground element required by the receiving endpoint.
+    #[must_use]
+    pub const fn consumer_element(&self) -> &SymbolRef {
+        self.target.element
     }
 
     /// Every required alias and its original declaration in the pinned module.
