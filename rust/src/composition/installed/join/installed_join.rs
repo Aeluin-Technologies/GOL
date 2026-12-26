@@ -53,6 +53,7 @@ fn install(
         .collect::<Vec<_>>();
     for action in plans.iter().flat_map(|plan| plan.actions().keys()) {
         routes.push(Route::Action {
+            installation: "lab.first".parse()?,
             action: action.clone(),
             emits: vec![],
             subscribes: vec![],
@@ -110,6 +111,7 @@ fn inputs(
         let mut history = Requirements::default();
         history.obligations.insert("history.read".parse()?);
         result.push(Contribution {
+            installation: "lab.first".parse()?,
             producer: slot.producer.clone(),
             port: slot.port.clone(),
             shape: shape.parse()?,
@@ -307,7 +309,7 @@ fn fail_closed_on_unsealed_malformed_or_wrongly_bound_inputs() -> TestResult {
     let schema = Schema::compile(TYPES)?;
     let installed = install(&schema, &[LEFT, RIGHT, JOIN])?;
     let join = join()?;
-    for case in 0..14 {
+    for case in 0..15 {
         let mut inputs = inputs(&join)?;
         let first = inputs.first_mut().ok_or("missing")?;
         let row = first.rows.first_mut().ok_or("missing")?;
@@ -324,6 +326,7 @@ fn fail_closed_on_unsealed_malformed_or_wrongly_bound_inputs() -> TestResult {
             9 => row.tick = ValidAt(10),
             10 => row.key = 101,
             11 => row.id = NonZeroU64::MIN,
+            13 => first.installation = "lab.other".parse()?,
             12 => first.history.flow.destinations = Some(BTreeSet::new()),
             _ => {
                 inputs.pop();

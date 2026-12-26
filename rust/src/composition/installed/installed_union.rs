@@ -43,6 +43,7 @@ fn name(key: &str) -> Result<QualifiedName, Error> {
 
 fn row(key: &str) -> Result<Route, Error> {
     Ok(Route::Action {
+        installation: name("lab.first")?,
         action: name(key)?,
         emits: vec![],
         subscribes: vec![],
@@ -369,6 +370,68 @@ fn replay_pins_each_contributor_even_when_the_union_is_identical() -> TestResult
     assert_eq!(
         installed.verify(&regrouped, None, &routes),
         Err(Error::Binding)
+    );
+    Ok(())
+}
+
+#[test]
+fn separate_installations_of_one_plugin_need_a_bound_import() -> TestResult {
+    let source = Plan::compile(CAPTURE, None)?;
+    let sink = Plan::compile(
+        r#"
+        plugin capture version "1.0.0";
+        source sensor.raw: i64 version "1.0.0" label Internal requires sensor.read;
+        action capture.save uses record at lab for quality label Internal requires record.use;
+        read capture.save from sensor.raw as i64 version "1.0.0";
+    "#,
+        None,
+    )?;
+    let plans = [&source, &sink];
+    let mut sink_route = row("capture.save")?;
+    if let Route::Action { installation, .. } = &mut sink_route {
+        *installation = name("lab.second")?;
+    }
+    let mut routes = vec![
+        Route::Port(name("sensor.raw")?, name("store.raw")?),
+        row("capture.acquire")?,
+        sink_route,
+    ];
+    assert_eq!(
+        InstalledPlan::link(&plans, None, &routes).err(),
+        Some(Error::Binding)
+    );
+    let transfer = super::Transfer {
+        origin: name("lab.first")?,
+        source: name("capture.acquire")?,
+        destination: name("lab.second")?,
+        target: name("capture.save")?,
+        trigger: super::Trigger::Property(
+            name("sensor.raw")?,
+            name("sensor.raw")?,
+        ),
+    };
+    routes.push(Route::Transfer(transfer.clone()));
+    let installed = InstalledPlan::link(&plans, None, &routes)?;
+    installed.verify(&[&sink, &source], None, &routes)?;
+    let Some(Route::Action { dispatches, .. }) = routes.get_mut(1) else {
+        return Err("action".into());
+    };
+    dispatches.push(name("capture.save")?);
+    assert_eq!(
+        InstalledPlan::link(&plans, None, &routes).err(),
+        Some(Error::Binding)
+    );
+    let mut dispatch = transfer;
+    dispatch.trigger = super::Trigger::Dispatch;
+    routes.push(Route::Transfer(dispatch));
+    InstalledPlan::link(&plans, None, &routes)?;
+    let Some(Route::Transfer(stale)) = routes.last_mut() else {
+        return Err("route".into());
+    };
+    stale.destination = name("lab.third")?;
+    assert_eq!(
+        InstalledPlan::link(&plans, None, &routes).err(),
+        Some(Error::Binding)
     );
     Ok(())
 }

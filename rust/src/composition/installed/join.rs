@@ -64,6 +64,8 @@ pub struct Occurrence {
 /// must bind the seal to these exact rows, including a zero-count manifest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Contribution {
+    /// Globally scoped installation revision bound by the seal.
+    pub installation: QualifiedName,
     /// Producer action bound by the seal.
     pub producer: QualifiedName,
     /// Physical assignment is resolved by this logical port.
@@ -271,6 +273,8 @@ impl InnerJoin {
                 !consumer.predecessors.contains(&slot.producer) ||
                 writer.writes.get(&slot.port) != Some(&input.shape) ||
                 input.producer != slot.producer ||
+                installed.installation(&slot.producer) !=
+                    Some(&input.installation) ||
                 input.key_type != self.key_type
             {
                 return Err(Error::Binding);

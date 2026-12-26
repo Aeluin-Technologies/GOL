@@ -16,6 +16,42 @@ use crate::shapes::Schema;
 
 mod graph;
 pub mod join;
+pub use graph::Trigger;
+
+/// A named handoff between two independently admitted installation revisions.
+/// A transfer covers one reason only and does not grant authorization.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Transfer {
+    /// Source installation revision.
+    pub origin: QualifiedName,
+    /// Source action at that revision.
+    pub source: QualifiedName,
+    /// Receiving installation revision.
+    pub destination: QualifiedName,
+    /// Receiving action at that revision.
+    pub target: QualifiedName,
+    /// Exact data or control path. Parallel routes require separate records.
+    pub trigger: Trigger,
+}
+
+impl Transfer {
+    fn charge(&self, bytes: &mut usize) -> Result<(), Error> {
+        for name in
+            [&self.origin, &self.source, &self.destination, &self.target]
+        {
+            charge(name, bytes)?;
+        }
+        match &self.trigger {
+            Trigger::Dispatch => Ok(()),
+            Trigger::Pipeline(name) => charge(name, bytes),
+            Trigger::Event(output, input) |
+            Trigger::Property(output, input) => {
+                charge(output, bytes)?;
+                charge(input, bytes)
+            },
+        }
+    }
+}
 
 /// One declaration of the independently approved installation. Supply one
 /// row per port, used event and action, including actions with no routes.
@@ -26,10 +62,15 @@ pub enum Route {
     Port(QualifiedName, QualifiedName),
     /// Logical event and normalized physical channel.
     Event(QualifiedName, QualifiedName),
+    /// One required cross-installation data or control route.
+    Transfer(Transfer),
     /// Complete possible routes across all branches of one implementation.
     Action {
         /// Qualified action in the linked contracts.
         action: QualifiedName,
+        /// Globally scoped installation revision. Only actions explicitly
+        /// co-installed at this revision may exchange inputs locally.
+        installation: QualifiedName,
         /// Logical event names emitted by this action.
         emits: Vec<QualifiedName>,
         /// Logical event names that trigger this action.
@@ -46,10 +87,12 @@ struct Binding {
     ports: Aliases,
     events: Aliases,
     actions: BTreeMap<QualifiedName, Controls>,
+    transfers: BTreeSet<Transfer>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Controls {
+    installation: QualifiedName,
     emits: BTreeSet<QualifiedName>,
     subscribes: BTreeSet<QualifiedName>,
     dispatches: BTreeSet<QualifiedName>,
@@ -72,14 +115,21 @@ impl Binding {
                     };
                     table.insert(key.clone(), value.clone()).is_some()
                 },
+                Route::Transfer(route) => {
+                    route.charge(&mut bytes)?;
+                    !binding.transfers.insert(route.clone())
+                },
                 Route::Action {
                     action,
+                    installation,
                     emits,
                     subscribes,
                     dispatches,
                 } => {
                     charge(action, &mut bytes)?;
+                    charge(installation, &mut bytes)?;
                     let controls = Controls {
+                        installation: installation.clone(),
                         emits: members(emits, &mut bytes)?,
                         subscribes: members(subscribes, &mut bytes)?,
                         dispatches: members(dispatches, &mut bytes)?,
@@ -186,6 +236,17 @@ impl InstalledPlan {
             return Err(Error::Encoding);
         }
         Ok(())
+    }
+
+    /// Exact installation revision for an admitted action.
+    pub fn installation(
+        &self,
+        action: &QualifiedName,
+    ) -> Option<&QualifiedName> {
+        self.binding
+            .actions
+            .get(action)
+            .map(|row| &row.installation)
     }
 
     /// The exact installed action contracts with transitive controls.
