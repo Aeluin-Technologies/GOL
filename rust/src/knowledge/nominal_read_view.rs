@@ -392,3 +392,81 @@ fn destination_alias_restricts_release_and_cannot_replace_the_write_type()
     assert_eq!(flow.compartments, ["lab".parse()?].into());
     Ok(())
 }
+
+fn policy_names(
+    count: usize,
+) -> Result<BTreeSet<crate::QualifiedName>, crate::ModelError> {
+    (0..count).map(|i| format!("lab{i}").parse()).collect()
+}
+
+#[test]
+fn metadata_budget_bounds_empty_list_history_and_context() -> TestResult {
+    let schema = Schema::compile(TYPES)?;
+    let module = Ontology::new(schema.module().clone());
+    let ty = list(&schema, "String", 1)?;
+    let view =
+        ListView::check(&schema, &module, &ty, &ty, ListPosition::Read)?;
+    let mut history = view.requirements().clone();
+    history.obligations = policy_names(512)?;
+    let aliases = BTreeSet::new();
+    view.observe(&mut context()?, &aliases, &history, &[])?;
+    let mut previous = Flow::new(Classification::Public);
+    previous.purposes = Some(["prior".parse()?].into());
+    let mut joined = Computation::from_inputs(
+        Clearance::new(Classification::Restricted),
+        previous,
+    )?;
+    assert!(view.observe(&mut joined, &aliases, &history, &[]).is_err());
+    assert!(joined.current_label().is_err());
+    history.flow.purposes = Some(["review".parse()?].into());
+    let mut failed = context()?;
+    assert!(view.observe(&mut failed, &aliases, &history, &[]).is_err());
+    assert!(failed.current_label().is_err());
+    history.obligations = ["x".repeat(129).parse()?].into();
+    assert!(!view.retains(&aliases, &history));
+    let mut control = Flow::new(Classification::Public);
+    control.destinations = Some(policy_names(513)?);
+    let mut failed = Computation::from_inputs(
+        Clearance::new(Classification::Restricted),
+        control,
+    )?;
+    assert!(
+        view.observe(&mut failed, &aliases, view.requirements(), &[])
+            .is_err()
+    );
+    assert!(failed.current_label().is_err());
+    Ok(())
+}
+
+#[test]
+fn metadata_budget_precedes_alias_policy_cloning() -> TestResult {
+    let schema = Schema::compile(TYPES)?;
+    let source = TypeRef::Named(schema.module().reference("Limited".parse()?));
+    let target = list(&schema, "String", 2)?;
+    for size in [511, 512] {
+        let mut module = Ontology::new(schema.module().clone());
+        let mut label = IfcLabel::new(Classification::Internal);
+        label.compartments = policy_names(size)?;
+        module.declare("Lab".parse()?, Declaration::IfcLabel(label))?;
+        let mut security = SecurityContract::new(Version::new(1, 0, 0));
+        security.flow = Some(FlowContract::new(
+            schema.module().reference("Lab".parse()?),
+            TransferConstraint::Restricted {
+                destinations: ["archive".parse()?].into(),
+                purposes: BTreeSet::new(),
+            },
+        ));
+        let mut alias = TypeAlias::new(target.clone());
+        alias.security = Some(Box::new(security));
+        module.declare("Limited".parse()?, Declaration::TypeAlias(alias))?;
+        let checked = ListView::check(
+            &schema,
+            &module,
+            &source,
+            &target,
+            ListPosition::Read,
+        );
+        assert_eq!(checked.is_ok(), size == 511);
+    }
+    Ok(())
+}
