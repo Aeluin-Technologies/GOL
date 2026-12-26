@@ -8,6 +8,17 @@ mod kernel;
 
 fn main() {}
 
+#[verus_verify]
+fn survivor_step(depth: usize, head: usize, alive: bool) {
+    let witness = kernel::retained_premise(alive, depth, Some(head));
+    let alternative = kernel::retained_premise(alive, depth, None);
+    proof! {
+        assert(witness ==> alternative && depth < head);
+        assert(alternative == alive);
+        assert(alternative && depth < head ==> witness);
+    }
+}
+
 /// Every populated role fits the maximum occurrence stream and its 54
 /// pages plus one partial page for the header. Empty streams bypass this
 /// decision and must have neither a header nor a manifest.

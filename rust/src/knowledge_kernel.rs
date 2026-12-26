@@ -410,3 +410,25 @@ pub(crate) fn delta_member(
         depth <= round
     }
 }
+
+/// Only the chosen witness requires a strictly lower predecessor.
+/// Alternative origins may be cyclic but require every premise to survive.
+#[cfg(any(feature = "archive", verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (retained && match witness_depth {
+        Some(head) => depth < head,
+        None => true,
+    }),
+))]
+pub(crate) fn retained_premise(
+    retained: bool,
+    depth: usize,
+    witness_depth: Option<usize>,
+) -> bool {
+    retained &&
+        match witness_depth {
+            Some(head) => depth < head,
+            None => true,
+        }
+}

@@ -180,6 +180,7 @@ fn projected_cut_checks_all_signed_origins_against_static_three_node_oracle()
             }
         }
         let partition = actual.gate.control.partition();
+        let mut previous = None;
         for mask in 0..512u16 {
             let mut rows = Vec::new();
             let mut expected = Vec::new();
@@ -225,6 +226,14 @@ fn projected_cut_checks_all_signed_origins_against_static_three_node_oracle()
             let cold = sparse.solve(&expected, &|| false)?;
             assert_eq!(cold.rows, result.rows);
             assert_eq!(cold.supports, result.supports);
+            // Exercise every insertion and simultaneous binary carry
+            // withdrawal. The public chain has a separate cumulative cap.
+            let maintained =
+                template.advance(&[], &cut, &checked, previous, &mut meter)?;
+            assert_eq!(maintained.model.rows, cold.rows);
+            assert_eq!(maintained.model.supports, cold.supports);
+            assert_eq!(maintained.reused, mask != 0);
+            previous = Some(maintained);
         }
         Ok(())
     })
@@ -681,4 +690,85 @@ fn projected_cut_rejects_duplicate_facts_and_unsupported_templates() -> Test {
         );
         Ok(())
     })
+}
+
+fn budget() -> super::Meter<'static> {
+    super::Meter {
+        remaining: super::WORK,
+        bytes: super::LOGICAL_BYTES,
+        cancelled: &|| false,
+    }
+}
+
+/// Pair the maintenance kernel with a fresh solve over the same already
+/// lowered relation. Projection, authorization and input decoding are outside
+/// both timers. Independent replay is inside both. No timing threshold.
+#[test]
+fn projected_cut_repair_pairs() -> Test {
+    for (size, dense) in [(7, true), (24, false)] {
+        let names = (0..size).map(|id| format!("D{id}")).collect::<Vec<_>>();
+        let program =
+            SparseProgram::compile(&PATHS.replace("A|B|C", &names.join("|")))?;
+        let mut base = Vec::new();
+        for (i, from) in names.iter().enumerate() {
+            for (j, to) in names.iter().enumerate() {
+                if dense || i + 1 == j {
+                    base.push(program.input("Edge", &[from, to], Support)?);
+                }
+            }
+        }
+        base.sort();
+        let reduced = base.get(1..).ok_or("no edges")?;
+        for (edit, old, current) in [
+            ("same", base.as_slice(), base.as_slice()),
+            ("insert", reduced, base.as_slice()),
+            ("remove", base.as_slice(), reduced),
+        ] {
+            for trial in 0..if cfg!(debug_assertions) { 1 } else { 11 } {
+                let prior = program.solve(old, &|| false)?;
+                let measure = |prior| -> Result<_, crate::rules::Error> {
+                    use super::super::{checker, join};
+                    let mut meter = budget();
+                    let start = std::time::Instant::now();
+                    let model = match prior {
+                        Some(previous) => super::repair::update(
+                            &program.schema,
+                            previous,
+                            old,
+                            current,
+                            &mut meter,
+                        )?,
+                        None => {
+                            join::derive(&program.schema, current, &mut meter)?
+                        },
+                    };
+                    checker::verify(
+                        &program.schema,
+                        current,
+                        &model,
+                        &mut meter,
+                    )?;
+                    Ok((
+                        model,
+                        start.elapsed().as_nanos(),
+                        super::WORK - meter.remaining,
+                        super::LOGICAL_BYTES - meter.bytes,
+                    ))
+                };
+                let (warm, cold) = if trial % 2 == 0 {
+                    (measure(Some(prior))?, measure(None)?)
+                } else {
+                    let cold = measure(None)?;
+                    (measure(Some(prior))?, cold)
+                };
+                assert_eq!(cold.0.rows, warm.0.rows);
+                assert_eq!(cold.0.supports, warm.0.supports);
+                println!(
+                    "dynamic,{size},{edit},{trial},{},{},{},{},{},{}",
+                    warm.1, cold.1, warm.2, cold.2, warm.3, cold.3
+                );
+            }
+        }
+    }
+    Ok(())
 }

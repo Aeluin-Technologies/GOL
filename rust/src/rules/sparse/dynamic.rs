@@ -14,6 +14,7 @@ use crate::knowledge::{
 use crate::rules::MAX_DOMAIN;
 
 mod lowering;
+mod repair;
 #[cfg(test)]
 mod tests;
 
@@ -76,8 +77,9 @@ impl SparseProgram {
     /// Checks a bounded sequence of fully projected cuts under fresh
     /// admission. Only single-domain templates are supported. Each cut may
     /// have zero through 256 members. Up to 256 cuts share the static
-    /// work, allocation and total input row budgets. Changed dictionaries
-    /// rebuild privately.
+    /// work, allocation and total input row budgets. A compatible binding
+    /// may retain checked derivations within this call only. Reassigned
+    /// names or keys force a fresh derivation. Every cut replays in full.
     ///
     /// The trusted host authorizes the indexed cut and the union of current
     /// and historical obligations, first around projection, then again around
@@ -119,6 +121,7 @@ impl SparseProgram {
             };
             let mut history = Admission::default();
             let mut available = ROWS;
+            let mut previous = None;
             for (index, (cut, expected)) in
                 cuts.iter().zip(plan.cuts).enumerate()
             {
@@ -140,8 +143,16 @@ impl SparseProgram {
                 available = available
                     .checked_sub(cut.facts.len())
                     .ok_or(Unavailable)?;
-                self.specialize(plan.constants, cut, &review, &mut meter)
-                    .map_err(|_| Unavailable)?;
+                previous = Some(
+                    self.advance(
+                        plan.constants,
+                        cut,
+                        &review,
+                        previous,
+                        &mut meter,
+                    )
+                    .map_err(|_| Unavailable)?,
+                );
                 if authorize(index, Stage::Release, &history.obligations) !=
                     Some(review.partition())
                 {
