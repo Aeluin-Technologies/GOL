@@ -1125,4 +1125,129 @@ proof fn schedule_keys(queue:Set<Rule>, consumers:Set<Rule>)
         }
     }
 }
+
+// The retained program contains every enabled alternative, not just
+// the witnesses selected by the old certificate.
+spec fn as_program(domain: Set<Rule>) -> ISet<Rule> {
+    ISet::new(|r: Rule| domain.contains(r))
+}
+
+// Restricting the snapshot map to the identifiers in Model::supports()
+// selects exactly the enabled records. Uniqueness is established by
+// pinned_keys for a single-valued, faithful snapshot map.
+proof fn support_lookup(domain: Set<Rule>, prior: ISet<int>, r: Rule)
+    requires unique_ids(as_program(domain)), domain.contains(r),
+    ensures keys(enabled_rules(domain,prior)).contains(r.id)
+        == r.body.subset_of(prior),
+{
+    let active = enabled_rules(domain,prior);
+    key_image(active,r.id);
+    assert(as_program(domain).contains(r));
+    if keys(active).contains(r.id) {
+        let s = choose |s:Rule| #[trigger] active.contains(s) && s.id == r.id;
+        assert(as_program(domain).contains(s));
+        assert(s == r);
+    }
+    if r.body.subset_of(prior) {
+        assert(active.contains(r));
+        assert(exists |s:Rule| #[trigger] active.contains(s) && s.id == r.id);
+    }
+}
+
+// Replay never uses a rule disabled in a model bounding the prefix.
+// The same trace is therefore valid in any program retaining all rules
+// enabled there. The receiving program may also contain extra rules.
+proof fn replay_reindex(
+    facts:ISet<int>, source:ISet<Rule>, target:ISet<Rule>,
+    trace:Seq<Rule>, ceiling:ISet<int>,
+)
+    requires valid(facts,source,trace), model(facts,source,ceiling),
+        forall |r:Rule| #[trigger] source.contains(r) && r.body.subset_of(ceiling)
+            ==> target.contains(r),
+    ensures valid(facts,target,trace),
+    decreases trace.len()
+{
+    if trace.len() > 0 {
+        let prefix = trace.drop_last();
+        let r = trace.last();
+        replay_reindex(facts,source,target,prefix,ceiling);
+        sound_prefix(facts,source,prefix,ceiling);
+        assert(source.contains(r));
+        assert(r.body.subset_of(replay(facts,prefix)));
+        assert(r.body.subset_of(ceiling));
+        assert(target.contains(r));
+    }
+}
+
+// The old model is still an upper bound after deletion. Consequently
+// saturation on its enabled subprogram is saturation on the whole program.
+proof fn deletion_lift(
+    old:ISet<int>, new:ISet<int>, domain:Set<Rule>, prior:Seq<Rule>, delta:Seq<Rule>,
+)
+    requires new.subset_of(old), certified(old,as_program(domain),prior),
+        certified(new,as_program(enabled_rules(domain,replay(old,prior))),delta),
+    ensures certified(new,as_program(domain),delta),
+        replay(new,delta).subset_of(replay(old,prior)),
+        enabled_rules(enabled_rules(domain,replay(old,prior)),replay(new,delta))
+            =~= enabled_rules(domain,replay(new,delta)),
+{
+    let ceiling = replay(old,prior);
+    let known = replay(new,delta);
+    let full = as_program(domain);
+    let active = enabled_rules(domain,ceiling);
+    let restricted = as_program(active);
+    assert(new.subset_of(ceiling));
+    assert forall |r:Rule| #[trigger] restricted.contains(r)
+        implies full.contains(r) by { assert(active.contains(r)); }
+    assert(model(new,restricted,ceiling));
+    sound_prefix(new,restricted,delta,ceiling);
+    replay_reindex(new,restricted,full,delta,ceiling);
+    assert forall |r:Rule| #[trigger] full.contains(r) && r.body.subset_of(known)
+        implies known.contains(r.head) by {
+        assert(r.body.subset_of(ceiling));
+        assert(restricted.contains(r));
+    }
+    assert(model(new,full,known));
+    assert forall |r:Rule| #[trigger] enabled_rules(active,known).contains(r)
+        == enabled_rules(domain,known).contains(r) by {
+        if r.body.subset_of(known) { assert(r.body.subset_of(ceiling)); }
+    }
+}
+
+// Construct the incremental witness using only previous supports.
+// Independently construct a fresh witness over the original program.
+proof fn deletion_under(
+    old:ISet<int>, new:ISet<int>, domain:Set<Rule>, prior:Seq<Rule>,
+    pick:spec_fn(Set<Rule>) -> Rule,
+) -> (answer:(Seq<Rule>, Seq<Rule>))
+    requires selects(pick), new.subset_of(old), certified(old,as_program(domain),prior),
+    ensures certified(new,as_program(domain),answer.0),
+        certified(new,as_program(domain),answer.1),
+        answer.0.len() <= enabled_rules(domain,replay(old,prior)).len(),
+        answer.1.len() <= domain.len(),
+        replay(new,answer.0).subset_of(replay(old,prior)),
+        replay(new,answer.0) =~= replay(new,answer.1),
+        keys(enabled_rules(domain,replay(new,answer.0))) =~=
+            keys(enabled_rules(domain,replay(new,answer.1))),
+{
+    let ceiling = replay(old,prior);
+    let full = as_program(domain);
+    let active = enabled_rules(domain,ceiling);
+    let restricted = as_program(active);
+    assert forall |r:Rule| #[trigger] full.contains(r) && r.body.subset_of(ceiling)
+        implies restricted.contains(r) by { assert(active.contains(r)); }
+    replay_reindex(old,full,restricted,prior,ceiling);
+    assert forall |r:Rule| #[trigger] restricted.contains(r)
+        implies full.contains(r) by { assert(active.contains(r)); }
+    assert(model(old,restricted,ceiling));
+    let delta = revised_under(old,new,restricted,prior,active,pick).0;
+    deletion_lift(old,new,domain,prior,delta);
+    let heads = head_budget(domain);
+    assert forall |r:Rule| #[trigger] full.contains(r)
+        implies heads.contains(r.head) by { assert(domain.contains(r)); }
+    let fresh = complete(new,full,Seq::empty(),heads);
+    edit_equivalence(new,full,delta,fresh);
+    same_supports(new,full,domain,delta,fresh);
+    (delta,fresh)
+}
 } // verus!
