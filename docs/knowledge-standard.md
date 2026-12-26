@@ -287,3 +287,29 @@ Recheck access, purpose, destination and all dependencies before release.
 The view establishes compatibility only. Scientific use also requires a
 matching result kind, evidence for the original run and an independent
 admission decision. This change leaves the archive and proof formats intact.
+
+### Reading an admitted scientific result
+
+The `archive` profile separates contract decoding from live authorization.
+Use `ScientificRead::check` with a read-only list view. Source and receiver
+must agree on the result kind and pinned subject. Their payload declarations
+must match the two endpoints. A shared key must describe a single contract.
+
+Supply `ScientificRead::observe` with an independently authenticated manifest
+and a proposed result. Recover the manifest from the trusted run store.
+Never construct it from the candidate. The host binds the producer, input
+cut, complete ordered evidence, assumptions, uncertainty, diagnostics and
+payload to the seal, including every alias and nominal obligation. The
+reader checks flow dominance and relies on the host for that binding.
+The operation compares the run identity, producer,
+payload handle, seal, count and ordered occurrence/dependency pairs. It
+requires exactly one payload and 1 through 4,096 distinct nonzero root
+occurrences. Distinct occurrences may share evidence and remain dependent.
+
+All handles are local to the same admitted computation. Deserialization or
+cross-process transfer requires fresh admission. The host must authorize the
+complete obligation set for the requesting principal and check it again on
+release under the requested purpose and destination. Changed partitions,
+revocation and substitution invalidate the computation. A reviewed transfer
+borrows the original manifest. It grants no further effect, proves no
+statistical assumption and creates no new assertion.
