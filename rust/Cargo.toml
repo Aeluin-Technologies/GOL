@@ -99,3 +99,8 @@ required-features = ["parser", "authorization"]
 name = "knowledge_scaling"
 required-features = ["archive"]
 test = true
+
+[[example]]
+name = "sparse_scaling"
+required-features = ["archive"]
+test = true
