@@ -157,3 +157,37 @@ impl Model {
         verify(next, &work.finish(&index)?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deduction::{Rule, Scope};
+
+    #[test]
+    fn pure_retractions_never_schedule_previously_disabled_rules()
+    -> Result<(), Error> {
+        let facts = [Atom(1), Atom(2)];
+        let rules = [
+            Rule::new(RuleId(1), &facts, Atom(3))?,
+            Rule::new(RuleId(2), &[Atom(3), Atom(4)], Atom(5))?,
+        ];
+        let before =
+            Snapshot::new(Scope::new([1; 32], [2; 32], 1)?, &facts, &rules)?;
+        let prior = verify(&before, &Reference.derive(&before)?)?;
+        let edit = |facts: &[Atom]| {
+            Snapshot::new(Scope::new([1; 32], [2; 32], 2)?, facts, &rules)
+        };
+        let deletion = edit(&[Atom(1)])?;
+        let restricted = Index::for_edit(&deletion, &prior)?;
+        assert_eq!(
+            restricted.affected(&before),
+            BTreeSet::from([Atom(2), Atom(3)])
+        );
+        assert!(!prior.revise(&deletion)?.contains(Atom(3)));
+        let replacement = edit(&[Atom(1), Atom(3), Atom(4)])?;
+        let complete = Index::for_edit(&replacement, &prior)?;
+        assert!(complete.affected(&before).contains(&Atom(5)));
+        assert!(prior.revise(&replacement)?.contains(Atom(5)));
+        Ok(())
+    }
+}
