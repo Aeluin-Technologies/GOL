@@ -116,6 +116,8 @@ jobs:
             cache-key: authorization
           - features: archive
             cache-key: archive
+          - features: 'archive,serde_json/arbitrary_precision'
+            cache-key: archive-arbitrary-precision
           - features: remote
             cache-key: remote
           - features: export

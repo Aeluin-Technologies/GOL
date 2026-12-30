@@ -312,3 +312,38 @@ fn independent_guard_sites_cannot_collapse() -> Test {
     assert_eq!(compile(&slot).err(), Some(Error::Conflict));
     Ok(())
 }
+
+#[test]
+fn literal_tokens_require_an_unambiguous_json_number() -> Test {
+    let source = include_str!("fixtures/scientific.json");
+    let literal = r#"{"value":0.8}"#;
+    let valid = Compilation::compile(source.as_bytes())?;
+    for malformed in [
+        r#"{"value":null}"#,
+        r#"{"value":"0.8"}"#,
+        r#"{"value":0.8,"shift":0}"#,
+        r#"{"value":0.8,"ref":null}"#,
+        r#"{"value":0.8,"op":"add"}"#,
+        r#"{"value":0.8,"value":0.8}"#,
+        r#"{"ref":"model.e","shift":null}"#,
+        r#"{"ref":"model.e","ref":"model.e"}"#,
+        r#"{"value":{"$serde_json::private::Number":"0.8"}}"#,
+        r#"[0.8]"#,
+        r#"{"value":1e9999}"#,
+    ] {
+        let input = source.replace(literal, malformed);
+        assert!(
+            Compilation::compile(input.as_bytes()).is_err(),
+            "{malformed}"
+        );
+    }
+    let invalid_op =
+        source.replace(r#"{"op":"mul"}"#, r#"{"op":{"mul":null}}"#);
+    assert!(Compilation::compile(invalid_op.as_bytes()).is_err());
+    let equivalent = source.replace(literal, r#"{"value":8e-1}"#);
+    assert_eq!(
+        Compilation::compile(equivalent.as_bytes())?.fingerprint(),
+        valid.fingerprint()
+    );
+    Ok(())
+}
