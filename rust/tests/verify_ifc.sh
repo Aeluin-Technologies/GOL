@@ -39,6 +39,31 @@ for check in interval_substitution refinement_chain step_or_missing interval_par
     fi
 done
 
+scientific="$(dirname "$0")/../proofs/scientific.rs"
+decisions="$(dirname "$0")/../src/scientific_kernel.rs"
+production="$(dirname "$0")/../src"
+grep -Fxq 'mod scientific;' "$knowledge"
+grep -Fxq 'mod scientific_kernel;' "$production/lib.rs"
+grep -Fxq '#[path = "../src/scientific_kernel.rs"]' "$scientific"
+if grep -En '(^|[^[:alnum:]_])(assume|admit|external_body|axiom)([^[:alnum:]_]|$)' "$scientific" "$decisions"; then
+    exit 1
+fi
+for operation in permits_point permits_revision publishable invalidated; do
+    if ! grep -Fq "pub(crate) fn $operation(" "$decisions" ||
+        ! grep -Fq "scientific_kernel::$operation(" "$scientific" ||
+        ! grep -Fq "scientific_kernel::$operation(" "$production/scientific.rs" "$production"/scientific/*.rs; then
+        printf 'Missing scientific decision or Verus binding for %s\n' "$operation" >&2
+        exit 1
+    fi
+done
+for lemma in reciprocal_witness stale_after_commit cyclic_rejection rejected_unchanged approved_execution authorized_writes \
+    inherited_authority withdrawal_closure withdrawal_minimal finite_revisions; do
+    grep -q "^proof fn $lemma(" "$scientific" || {
+        printf 'Missing scientific proof for %s\n' "$lemma" >&2
+        exit 1
+    }
+done
+
 verifier="${VERUS_BIN:-verus}"
 required='0.2026.10.04.426d8b0'
 if ! command -v "$verifier" >/dev/null 2>&1; then
@@ -63,4 +88,4 @@ trap 'rm -rf "$work"' EXIT
 grep -Eq 'verification results:: (3[4-9]|[4-9][0-9]|[1-9][0-9]{2,}) verified, 0 errors' "$work/report"
 
 "$verifier" "$knowledge" --no-cheating --compile -o "$work/knowledge-verified" | tee "$work/knowledge-report"
-grep -Eq 'verification results:: (9[89]|[1-9][0-9]{2,}) verified, 0 errors' "$work/knowledge-report"
+grep -Eq 'verification results:: (11[7-9]|1[2-9][0-9]|[2-9][0-9]{2}|[1-9][0-9]{3,}) verified, 0 errors' "$work/knowledge-report"

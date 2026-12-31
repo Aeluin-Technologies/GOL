@@ -89,6 +89,10 @@ mod knowledge_kernel;
 #[cfg(feature = "archive")]
 pub mod rules;
 #[cfg(feature = "archive")]
+pub mod scientific;
+#[cfg(feature = "archive")]
+mod scientific_kernel;
+#[cfg(feature = "archive")]
 pub mod shapes;
 #[forbid(clippy::missing_safety_doc)]
 pub mod validation;

@@ -6,6 +6,8 @@ use vstd::iset::ISet;
 #[path = "../src/knowledge_kernel.rs"]
 mod kernel;
 
+mod scientific;
+
 fn main() {}
 
 #[verus_verify]

@@ -26,7 +26,7 @@ pest_derive = { version = "2", optional = true }
 outlines-core = { version = "=0.2.14", default-features = false, optional = true }
 semver = "1"
 serde = { version = "1", features = ["derive", "rc"], optional = true }
-serde_json = { version = "1.0.157", optional = true }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"], optional = true }
 sha2 = { version = "0.10", optional = true }
 stacker = { version = "0.1", optional = true }
 tempfile = { version = "3", optional = true }
@@ -99,3 +99,7 @@ required-features = ["parser", "authorization"]
 name = "knowledge_scaling"
 required-features = ["archive"]
 test = true
+
+[[example]]
+name = "science_compile"
+required-features = ["archive"]
